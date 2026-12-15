@@ -17,7 +17,7 @@ object Navigation {
         val words=b.split(" ").toSet(); return (60*words.count { it in a.split(" ") }/words.size)
     }
     fun target(s:JSONObject,name:String):JSONObject? {
-        val ranked=nodes(s).filter { it.optBoolean("enabled") && !it.optBoolean("password") }.map { it to score(label(it),name) }.filter { it.second>=60 }.sortedByDescending { it.second }
+        val ranked=nodes(s).filter { it.optBoolean("enabled") && !it.optBoolean("password") }.map { it to (score(label(it),name)+(if(it.optBoolean("clickable")) 12 else 0)) }.filter { it.second>=60 }.sortedByDescending { it.second }
         if(ranked.isEmpty() || (ranked.size>1 && ranked[0].second-ranked[1].second<10)) return null
         return ranked.first().first
     }

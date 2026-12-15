@@ -28,6 +28,7 @@ class AgentController(val companion: CompanionClient, private val remote: TvCont
     private var actions=0
     private var generation=0L
     private var uncertain=false
+    private var textUsed=false
     private var reasoningCalls=0
     private var visionCalls=0
     private val graph=FocusGraph()
@@ -43,7 +44,7 @@ class AgentController(val companion: CompanionClient, private val remote: TvCont
         task?.cancel()
         task=scope.launch {
             previous?.join()
-            val started=android.os.SystemClock.elapsedRealtime(); actions=0; uncertain=false; reasoningCalls=0; visionCalls=0
+            val started=android.os.SystemClock.elapsedRealtime(); actions=0; uncertain=false; textUsed=false; reasoningCalls=0; visionCalls=0
             try {
                 state.value="INTERPRETING"; note("Understanding instruction")
                 val input=instruction.trim(); check(input.isNotBlank()) { "Enter a command" }
@@ -78,7 +79,7 @@ class AgentController(val companion: CompanionClient, private val remote: TvCont
             "PLAY_PAUSE" -> directKey(85,"Play/pause")
             "MOVE_FOCUS","SCROLL" -> repeat(goal.count) { key(goal.direction) }
             "OPEN_APP" -> open(goal.app)
-            "SELECT_ITEM" -> if(goal.ordinal>0) ordinal(goal.ordinal) else if(goal.target in listOf("that","it","highlighted item")) key("OK") else select(goal.target)
+            "SELECT_ITEM" -> if(goal.ordinal>0) ordinal(goal.ordinal) else if(goal.target in listOf("that","it","highlighted item")) key("OK") else resolveSelection(goal)
             "TYPE_TEXT" -> type(goal.target)
             "READ_SCREEN" -> read()
             "SEARCH","PLAY_CONTENT" -> workflow(goal)
@@ -191,8 +192,10 @@ class AgentController(val companion: CompanionClient, private val remote: TvCont
         note("Verified app ${app.getString("name")}")
     }
     suspend fun type(text: String) {
-        val before=observe(); guard()
+        val before=observe(); guard(); requireSafeScreen(before)
+        check(!textUsed) { "Text already attempted; not repeating an uncertain write" }
         val field=nodes(before).firstOrNull { it.optBoolean("editable") && it.optBoolean("focused") && !it.optBoolean("password") } ?: error("No observable focused editable field; type manually")
+        textUsed=true
         val expected: Int
         if(remote.imeAvailable) { remote.executeAgentText(text); expected=field.optInt("textLength",0)+text.length }
         else {
@@ -201,6 +204,21 @@ class AgentController(val companion: CompanionClient, private val remote: TvCont
         }
         check(change(before) { s -> nodes(s).any { it.optBoolean("editable") && it.optBoolean("focused") && it.optInt("textLength",-1)==expected } } != null) { "Text sent; resulting field length not verified" }
         note("Verified editable field length changed as expected; contents remain private")
+    }
+    private suspend fun resolveSelection(goal:AgentGoal) {
+        var last="Target unavailable"
+        repeat(3) {
+            try { select(goal.target); return }
+            catch(e:CancellationException) { throw e }
+            catch(e:Exception) {
+                last=e.message.orEmpty()
+                if(last.contains("Sensitive",true) || !groq.enabled || !groq.hasKey()) throw e
+                adaptive(goal,observe(),last,textUsed)
+                // A click may already have changed screens; do not repeat an uncertain click.
+                if(Navigation.target(observe(),goal.target)==null) { uncertain=true; note("Target activation attempted; result unverified"); return }
+            }
+        }
+        error(last)
     }
     private suspend fun ordinal(position:Int) {
         val s=observe(); val cards=Navigation.content(s)
