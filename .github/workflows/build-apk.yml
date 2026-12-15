@@ -39,12 +39,6 @@ jobs:
         with:
           packages: platform-tools platforms;android-35 build-tools;35.0.0
       - uses: gradle/actions/setup-gradle@v4
-      - name: Inspect previous companion APK
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh run download 49566028913 --name SkyDiveTV-Companion-debug --dir /tmp/previous-companion
-          python3 tools/validate_companion_apk.py /tmp/previous-companion/tv-companion-debug.apk 30 apk-validation/previous
       - name: Build companion and check Android API compatibility
         run: ./gradlew :tv-companion:assembleDebug :tv-companion:lintDebug
       - name: Validate companion APK before upload

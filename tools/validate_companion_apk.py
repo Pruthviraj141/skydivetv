@@ -51,7 +51,10 @@ for feature in root.findall('uses-feature'):
         assert feature.attrib.get(a+'required') == 'false', f'Required hardware: {name}'
 assert 'Verified using v2 scheme (APK Signature Scheme v2): true' in signatures
 if expected_min == 26:
-    assert 'Verified using v1 scheme (JAR signing): true' in signatures
+    # Android 8+ verifies v2 and apksigner may skip v1 there. Check the
+    # explicitly enabled JAR signature separately using the v1-only verifier.
+    jar = run('signatures-v1.txt', [build_tools / 'apksigner', 'verify', '--verbose', '--min-sdk-version', '23', '--max-sdk-version', '23', apk])
+    assert 'Verified using v1 scheme (JAR signing): true' in jar
 report = dict(file=apk.name, bytes=apk.stat().st_size, sha256=hashlib.sha256(apk.read_bytes()).hexdigest(),
               package=root.attrib['package'], minSdk=expected_min, targetSdk=35, standalone=True,
               nativeLibraries=native, architectures='ABI independent DEX; includes ARMv7 and ARM64 devices',
