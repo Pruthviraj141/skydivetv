@@ -256,8 +256,17 @@ private fun RemoteScreen(remote: TvController) {
     var light by remember { mutableStateOf(uiPrefs.getBoolean("light",false)) }
     var diagnostics by remember { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
-    val colors = if (light) lightColorScheme(primary = Color(0xFF264CB5))
-                 else darkColorScheme(primary = Color(0xFF9CB6FF), surface = Color(0xFF171A22), background = Color(0xFF0D1017))
+    val colors = if (light) lightColorScheme(
+        primary = Color(0xFF3157B7), onPrimary = Color.White,
+        background = Color(0xFFF6F8FD), onBackground = Color(0xFF111827),
+        surface = Color.White, onSurface = Color(0xFF111827),
+        surfaceVariant = Color(0xFFE7EDFA), onSurfaceVariant = Color(0xFF3B485F), outline = Color(0xFF5D6D86)
+    ) else darkColorScheme(
+        primary = Color(0xFF8FB4FF), onPrimary = Color(0xFF07152F),
+        background = Color(0xFF0C111C), onBackground = Color(0xFFF2F5FF),
+        surface = Color(0xFF192232), onSurface = Color(0xFFF2F5FF),
+        surfaceVariant = Color(0xFF263247), onSurfaceVariant = Color(0xFFD3DEF3), outline = Color(0xFF7D91AF)
+    )
     MaterialTheme(colorScheme = colors) {
         val enabled = remote.ready
         val companionReady by remote.agent.companion.authorised.collectAsState()
@@ -277,8 +286,9 @@ private fun RemoteScreen(remote: TvController) {
                 contentPadding = PaddingValues(horizontal = 8.dp)
             ) { Text(label) }
         }
+        Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(
-            Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
+            Modifier.fillMaxSize()
                 .verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -295,8 +305,8 @@ private fun RemoteScreen(remote: TvController) {
                 TextButton(onClick = { remote.select(tv) }) { Text(tv.serviceName) }
             }
             if (remote.state == "Pairing") {
-                OutlinedTextField(code, { code = it.filter(Char::isDigit).take(6) }, label = { Text("TV pairing code") }, singleLine = true)
-                Button(onClick = { remote.submitCode(code) }, enabled = code.length == 6) { Text("Pair TV") }
+                OutlinedTextField(code, { input -> code = input.uppercase().filter { it in '0'..'9' || it in 'A'..'F' }.take(6) }, label = { Text("TV code · letters A–F and digits") }, singleLine = true)
+                Button(onClick = { remote.submitCode(code) }, enabled = PairingSecret.normalizeCode(code) != null) { Text("Pair TV") }
             }
             Spacer(Modifier.height(20.dp))
             Box(Modifier.size(270.dp).background(MaterialTheme.colorScheme.surface, CircleShape)) {
@@ -340,6 +350,7 @@ private fun RemoteScreen(remote: TvController) {
                 OutlinedTextField(ip, { ip = it }, label = { Text("Manual IP fallback") }, singleLine = true)
                 Button(onClick = { remote.connectIp(ip) }, enabled = ip.isNotBlank()) { Text("Connect to IP") }
             }
+        }
         }
     }
 }
