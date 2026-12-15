@@ -19,6 +19,8 @@ fun AgentPanel(remote: TvController) {
     var transcriptionJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val voice=remember { VoiceController(context) { agent.execute(it) } }
     DisposableEffect(Unit) { onDispose { voice.close() } }
+    var provider by remember { mutableStateOf("Android") }
+    var language by remember { mutableStateOf("Automatic") }
     val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if(ok) { if(provider=="Groq") voice.startGroq() else voice.start(language) } }
     val status by agent.companion.status.collectAsState()
     val screen by agent.companion.screen.collectAsState()
@@ -36,8 +38,6 @@ fun AgentPanel(remote: TvController) {
     var settings by remember { mutableStateOf(false) }
     var keyEntry by remember { mutableStateOf("") }
     var intentModel by remember { mutableStateOf(agent.groq.model) }
-    var provider by remember { mutableStateOf("Android") }
-    var language by remember { mutableStateOf("Automatic") }
     LaunchedEffect(partial) { if(partial.isNotBlank()) command=partial }
     LaunchedEffect(remote.ready,remote.tvHost) { if(remote.ready && remote.tvHost.isNotBlank() && pin.isNotBlank()) agent.companion.connect(remote.tvHost,pin,"") }
     Text("Agent · Stage 2",style=MaterialTheme.typography.titleLarge)
