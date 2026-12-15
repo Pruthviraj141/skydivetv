@@ -60,4 +60,25 @@ class GroqClient(context:Context) {
             val g=JSONObject(content); AgentGoal(g.getString("intent"),g.getString("target"),g.getString("direction"),g.getInt("count"),g.getString("app"),g.getString("query"),g.getInt("ordinal"))
         } finally { connection.disconnect() }
     }
+    suspend fun transcribe(file:java.io.File):String = withContext(Dispatchers.IO) {
+        check(hasKey()) { "Groq key missing" }
+        val boundary="SkyDive${System.nanoTime()}"
+        val connection=URL("https://api.groq.com/openai/v1/audio/transcriptions").openConnection() as HttpURLConnection
+        try {
+            connection.requestMethod="POST"; connection.connectTimeout=6000; connection.readTimeout=20000; connection.doOutput=true
+            connection.setRequestProperty("Authorization","Bearer ${secret()}")
+            connection.setRequestProperty("Content-Type","multipart/form-data; boundary=$boundary")
+            connection.outputStream.use { output ->
+                fun part(name:String,value:String) { output.write("--$boundary\r\nContent-Disposition: form-data; name=\"$name\"\r\n\r\n$value\r\n".toByteArray()) }
+                part("model","whisper-large-v3-turbo")
+                output.write("--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"speech.m4a\"\r\nContent-Type: audio/mp4\r\n\r\n".toByteArray())
+                file.inputStream().use { it.copyTo(output) }
+                output.write("\r\n--$boundary--\r\n".toByteArray())
+            }
+            currentCoroutineContext().ensureActive()
+            if(connection.responseCode!=200) error("Groq transcription HTTP ${connection.responseCode}")
+            JSONObject(connection.inputStream.bufferedReader().use { it.readText() }).getString("text").trim()
+        } finally { connection.disconnect(); file.delete() }
+    }
+
 }

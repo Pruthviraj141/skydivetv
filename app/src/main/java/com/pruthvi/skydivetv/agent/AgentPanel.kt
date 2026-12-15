@@ -8,12 +8,15 @@ import androidx.compose.runtime.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.launch
 import com.pruthvi.skydivetv.TvController
 
 @Composable
 fun AgentPanel(remote: TvController) {
     val agent=remote.agent
     val context=LocalContext.current
+    val uiScope=rememberCoroutineScope()
+    var transcriptionJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val voice=remember { VoiceController(context) { agent.execute(it) } }
     DisposableEffect(Unit) { onDispose { voice.close() } }
     val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if(ok) voice.start() }
@@ -33,6 +36,7 @@ fun AgentPanel(remote: TvController) {
     var settings by remember { mutableStateOf(false) }
     var keyEntry by remember { mutableStateOf("") }
     var intentModel by remember { mutableStateOf(agent.groq.model) }
+    var provider by remember { mutableStateOf("Android") }
     var language by remember { mutableStateOf("Automatic") }
     LaunchedEffect(partial) { if(partial.isNotBlank()) command=partial }
     LaunchedEffect(remote.ready,remote.tvHost) { if(remote.ready && remote.tvHost.isNotBlank() && pin.isNotBlank()) agent.companion.connect(remote.tvHost,pin,"") }
@@ -51,30 +55,36 @@ fun AgentPanel(remote: TvController) {
     }
     TextButton(onClick={settings=!settings}) { Text("Voice and Groq settings") }
     if(settings) {
+        Row { listOf("Android","Groq").forEach { choice -> TextButton(onClick={provider=choice}) { Text(if(provider==choice) "✓ $choice" else choice) } }
+        Text("Groq audio sends your recording to Groq only when Groq mode is selected.")
         Text("Recognition language")
         Row { listOf("Automatic","en-IN","hi-IN","mr-IN").forEach { option -> TextButton(onClick={language=option}) { Text(if(language==option) "✓ $option" else option) } } }
         Row { Checkbox(checked=agent.groq.enabled,onCheckedChange={agent.groq.enabled=it}); Text("Use Groq for unclear instructions") }
         OutlinedTextField(keyEntry,{keyEntry=it},label={Text(if(agent.groq.hasKey()) "Groq key saved (enter to replace)" else "Groq API key")},visualTransformation=androidx.compose.ui.text.input.PasswordVisualTransformation())
         Button(onClick={agent.groq.saveKey(keyEntry); keyEntry=""},enabled=keyEntry.isNotBlank()) { Text("Save key") }
         OutlinedTextField(intentModel,{intentModel=it; agent.groq.model=it},label={Text("Intent model")})
-        Text("Native speech recognition. Groq audio mode is not available in this build.")
+
     }
     Text("Voice: $voiceState ${if(voiceError.isNotBlank()) "· $voiceError" else ""}")
     Row {
         Button(onClick={
-            if(voiceState=="LISTENING") voice.finish() else {
+            if(voiceState=="LISTENING") {
+                if(provider=="Groq") { val file=voice.finishGroq(); if(file!=null) transcriptionJob=uiScope.launch {
+                    try { voice.setGroqResult(agent.groq.transcribe(file)) } catch(e:Exception) { voice.setGroqError(e.message ?: "Transcription failed") } finally { file.delete() }
+                } } else voice.finish()
+            } else {
                 agent.stop()
-                if(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED) voice.start(language)
+                if(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED) { if(provider=="Groq") voice.startGroq() else voice.start(language) }
                 else permission.launch(Manifest.permission.RECORD_AUDIO)
             }
         }) { Text(if(voiceState=="LISTENING") "Finish speech" else "🎙 Speak") }
-        Button(onClick={voice.cancel()}) { Text("Cancel voice") }
+        Button(onClick={transcriptionJob?.cancel(); voice.cancel()}) { Text("Cancel voice") }
     }
     if(partial.isNotBlank()) Text("Heard: $partial")
     OutlinedTextField(command,{command=it},label={Text("Edit or type TV instruction")})
     Row {
         Button(onClick={voice.cancel(); agent.execute(command)},enabled=remote.ready && command.isNotBlank()) { Text("Execute") }
-        Button(onClick={voice.cancel(); agent.stop()}) { Text("Stop") }
+        Button(onClick={transcriptionJob?.cancel(); voice.cancel(); agent.stop()}) { Text("Stop") }
     }
     Text("$state · $activity")
     log.takeLast(6).forEach { Text(it) }

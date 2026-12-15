@@ -15,6 +15,8 @@ class VoiceController(private val context:Context, private val submit:(String)->
     val transcript=MutableStateFlow("")
     val error=MutableStateFlow("")
     private var recognizer:SpeechRecognizer?=null
+    private var recorder:android.media.MediaRecorder?=null
+    private var audio:java.io.File?=null
     private var generation=0
     private var started=0L
     fun start(language:String="Automatic") {
@@ -48,8 +50,28 @@ class VoiceController(private val context:Context, private val submit:(String)->
         }
         started=SystemClock.elapsedRealtime(); state.value="LISTENING"; recognizer?.startListening(intent)
     }
+    fun startGroq() {
+        cancel(); transcript.value=""; error.value=""
+        try {
+            val file=java.io.File.createTempFile("voice-", ".m4a", context.cacheDir)
+            val r=if(android.os.Build.VERSION.SDK_INT>=31) android.media.MediaRecorder(context) else android.media.MediaRecorder()
+            r.setAudioSource(android.media.MediaRecorder.AudioSource.MIC)
+            r.setOutputFormat(android.media.MediaRecorder.OutputFormat.MPEG_4)
+            r.setAudioEncoder(android.media.MediaRecorder.AudioEncoder.AAC)
+            r.setAudioEncodingBitRate(64000); r.setAudioSamplingRate(16000); r.setOutputFile(file.absolutePath)
+            r.prepare(); r.start(); recorder=r; audio=file; state.value="LISTENING"
+        } catch(e:Exception) { recorder?.release(); recorder=null; audio?.delete(); audio=null; state.value="FAILED"; error.value=e.message ?: "Recording failed" }
+    }
+    fun finishGroq():java.io.File? {
+        val file=audio; audio=null
+        try { recorder?.stop(); state.value="TRANSCRIBING"; return file }
+        catch(e:Exception) { file?.delete(); state.value="FAILED"; error.value="Recording too short or failed"; return null }
+        finally { recorder?.release(); recorder=null }
+    }
+    fun setGroqResult(text:String) { transcript.value=text; state.value="COMPLETED"; submit(text) }
+    fun setGroqError(message:String) { error.value=message; state.value="FAILED" }
     fun finish() { if(state.value=="LISTENING") { state.value="TRANSCRIBING"; recognizer?.stopListening() } }
-    fun cancel() { generation++; cleanup(); state.value="CANCELLED" }
+    fun cancel() { generation++; cleanup(); recorder?.let { runCatching { it.stop() }; it.release() }; recorder=null; audio?.delete(); audio=null; state.value="CANCELLED" }
     private fun cleanup() { recognizer?.destroy(); recognizer=null }
     fun close()=cancel()
 }
