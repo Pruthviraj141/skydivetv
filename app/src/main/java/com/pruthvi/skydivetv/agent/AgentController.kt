@@ -37,7 +37,7 @@ class AgentController(val companion: CompanionClient, private val remote: TvCont
     var onInterrupt: (() -> Unit)? = null
     private val recognizer=TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
     private fun note(text: String) { activity.value=text; log.value=(log.value+text).takeLast(12) }
-    fun stop() { latestImage=null; generation++; onInterrupt?.invoke(); task?.cancel(); state.value="CANCELLED"; note("Stopped"); scope.launch { runCatching { companion.request("STOP") } } }
+    fun stop() { latestImage=null; generation++; val stopped=generation; onInterrupt?.invoke(); task?.cancel(); state.value="CANCELLED"; note("Stopped"); scope.launch { if(stopped==generation) runCatching { companion.request("STOP") } } }
     fun close() { stop(); recognizer.close(); companion.close() }
     fun execute(instruction: String) {
         val previous=task
@@ -65,7 +65,10 @@ class AgentController(val companion: CompanionClient, private val remote: TvCont
                 if(!uncertain) lastSuccess=input; state.value=if(uncertain) "RESULT_UNKNOWN" else "COMPLETED"; note(if(uncertain) "Actions delivered; outcome not fully verified" else "Goal verified")
             } catch(e: CancellationException) { state.value="CANCELLED"; note("Stopped") }
             catch(e: Exception) { state.value="FAILED"; note(e.message ?: "Task failed") }
-            finally { runCatching { withContext(NonCancellable) { withTimeout(1000) { companion.request("STOP") } } }; android.util.Log.d("SkyDiveAgent","task ${android.os.SystemClock.elapsedRealtime()-started}ms") }
+            finally {
+                if(session==generation) runCatching { withContext(NonCancellable) { withTimeout(300) { companion.request("STOP") } } }
+                android.util.Log.d("SkyDiveAgent","task ${android.os.SystemClock.elapsedRealtime()-started}ms")
+            }
         }
     }
     private suspend fun runGoal(goal:AgentGoal) {

@@ -9,5 +9,6 @@ class IntentParserTest {
   assertEquals(3,IntentParser.parse("Scroll down three times").single().count)
   assertEquals("SEARCH",IntentParser.parse("Search for Java tutorials").single().intent)
   assertEquals("PLAY_CONTENT",IntentParser.parse("Play Arijit Singh songs on YouTube").single().intent)
+  assertEquals(AgentGoal("PLAY_CONTENT",app="YouTube",query="Marathi songs"),IntentParser.parse("Open YouTube and play Marathi songs").single())
  }
 }

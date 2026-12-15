@@ -27,7 +27,10 @@ object IntentParser {
         }
         Regex("(?i)^(.+?) pe (.+?) (?:lagao|chalu karo)$").matchEntire(input.trim())?.let { return listOf(AgentGoal("PLAY_CONTENT",app=it.groupValues[1],query=it.groupValues[2])) }
         if(n=="मराठी गाणी लाव") return listOf(AgentGoal("PLAY_CONTENT",query="मराठी गाणी"))
-        Regex("(?i)^(?:open |launch )(.+?) and search for (.+)$").matchEntire(input.trim())?.let {
+        Regex("(?i)^(?:open |launch )(.+?) and play (.+)$").matchEntire(input.trim())?.let {
+            return listOf(AgentGoal("PLAY_CONTENT",app=it.groupValues[1].trim(),query=it.groupValues[2].trim()))
+        }
+        Regex("(?i)^(?:open |launch )(.+?) and search (?:for )?(.+)$").matchEntire(input.trim())?.let {
             return listOf(AgentGoal("OPEN_APP",app=it.groupValues[1].trim()),AgentGoal("SEARCH",query=it.groupValues[2].trim()))
         }
         Regex("(?i)^go home,? open (.+?) and search for (.+)$").matchEntire(input.trim())?.let {
