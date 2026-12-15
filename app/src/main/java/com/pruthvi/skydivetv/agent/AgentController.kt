@@ -72,8 +72,8 @@ class AgentController(val companion: CompanionClient, private val remote: TvCont
         if(goal.intent in listOf("STOP","CANCEL")) { stop(); return }
         check(remote.ready) { "TV remote disconnected" }
         when(goal.intent) {
-            "GO_HOME" -> if(companion.authorised.value) key("HOME") else directKey(3,"Home")
-            "GO_BACK" -> if(companion.authorised.value) key("BACK") else directKey(4,"Back")
+            "GO_HOME" -> directKey(3,"Home")
+            "GO_BACK" -> directKey(4,"Back")
             "VOLUME_UP" -> repeat(goal.count) { directKey(24,"Volume up") }
             "VOLUME_DOWN" -> repeat(goal.count) { directKey(25,"Volume down") }
             "MUTE" -> directKey(91,"Mute")
@@ -81,8 +81,7 @@ class AgentController(val companion: CompanionClient, private val remote: TvCont
             "PAUSE" -> directKey(127,"Pause")
             "PLAY_PAUSE" -> directKey(85,"Play/pause")
             "MOVE_FOCUS","SCROLL" -> repeat(goal.count) {
-                if(companion.authorised.value) key(goal.direction)
-                else directKey(when(goal.direction) { "UP"->19; "DOWN"->20; "LEFT"->21; "RIGHT"->22; else->error("Unsupported direction") },goal.direction)
+                directKey(when(goal.direction) { "UP"->19; "DOWN"->20; "LEFT"->21; "RIGHT"->22; else->error("Unsupported direction") },goal.direction)
             }
             "OPEN_APP" -> open(goal.app)
             "SELECT_ITEM" -> if(goal.ordinal>0) ordinal(goal.ordinal) else if(goal.target in listOf("that","it","highlighted item")) {
