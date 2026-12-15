@@ -71,6 +71,9 @@ class RemoteSession(
   private var conn: TlsClient.Connection? = null
   private var readerJob: Job? = null
   private val ready = CompletableDeferred<Unit>()
+  private var configured = false
+  private var activated = false
+  private var started = false
   private val writeLock = Any()
   @Volatile private var closedByUs = false
   @Volatile private var closedNotified = false
@@ -86,7 +89,7 @@ class RemoteSession(
   @Volatile private var hasImeFieldCounter = false
 
   val isReady: Boolean
-    get() = ready.isCompleted && !closedNotified
+    get() = ready.isCompleted && !ready.isCancelled && !closedNotified
 
   /** Connects and waits for the handshake. Throws RemoteException on failure. */
   suspend fun connect(scope: CoroutineScope) {
@@ -120,6 +123,7 @@ class RemoteSession(
   }
 
   fun sendKey(keyCode: Int, direction: Direction) {
+    if (!isReady) throw RemoteException("NOT_READY", "TV handshake is not complete")
     send(
       RemoteMessage.newBuilder()
         .setRemoteKeyInject(
@@ -131,6 +135,7 @@ class RemoteSession(
 
   /** Opens a deep link on the TV, e.g. "https://www.netflix.com/title" or "market://...". */
   fun launchApp(url: String) {
+    if (!isReady) throw RemoteException("NOT_READY", "TV handshake is not complete")
     require(url.isNotBlank()) { "App link is empty" }
     send(
       RemoteMessage.newBuilder()
@@ -145,6 +150,7 @@ class RemoteSession(
    * the new characters, and KEYCODE_DEL presses for deletions.
    */
   fun sendText(text: String) {
+    if (!isReady) throw RemoteException("NOT_READY", "TV handshake is not complete")
     if (activeFeatures and FEATURE_IME == 0) {
       throw RemoteException("NOT_SUPPORTED", "This TV doesn't accept text input from remotes")
     }
@@ -189,6 +195,7 @@ class RemoteSession(
     try {
       synchronized(writeLock) { Framing.writeFrame(c.output, msg.toByteArray()) }
     } catch (e: Exception) {
+      Log.e(TAG, "Send failed to $host: ${describe(msg)}", e)
       c.close()
       throw RemoteException("CONNECTION_LOST", "Lost the connection to the TV", e)
     }
@@ -221,6 +228,7 @@ class RemoteSession(
       if (!ready.isCompleted) {
         ready.completeExceptionally(error ?: RemoteException("CLOSED", "Connection closed"))
       }
+      if (error != null) Log.e(TAG, "Remote connection failed for $host: ${error.code}", error)
       c.close()
       notifyClosed(error)
     }
@@ -248,6 +256,8 @@ class RemoteSession(
             )
             .build()
         )
+        configured = true
+        markReady()
       }
       msg.hasRemoteSetActive() -> {
         send(
@@ -255,6 +265,7 @@ class RemoteSession(
             .setRemoteSetActive(RemoteSetActive.newBuilder().setActive(activeFeatures))
             .build()
         )
+        activated = true
         markReady()
       }
       msg.hasRemotePingRequest() -> {
@@ -268,6 +279,7 @@ class RemoteSession(
       }
       msg.hasRemoteStart() -> {
         listener.onPowerState(msg.remoteStart.started)
+        started = true
         markReady()
       }
       msg.hasRemoteSetVolumeLevel() -> {
@@ -300,12 +312,13 @@ class RemoteSession(
         if (!hasImeCounter) imeCounter = edit.imeCounter
         if (!hasImeFieldCounter) imeFieldCounter = edit.fieldCounter
       }
-      msg.hasRemoteError() -> log("TV reported an error: ${msg.remoteError}")
+      msg.hasRemoteError() -> Log.e(TAG, "TV reported an error: ${msg.remoteError}")
       else -> {}
     }
   }
 
   private fun markReady() {
+    if (!configured || !activated || !started) return
     if (ready.complete(Unit)) {
       log("Remote session ready with $host (features $activeFeatures)")
       listener.onReady(this)

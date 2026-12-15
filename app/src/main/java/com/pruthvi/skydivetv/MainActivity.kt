@@ -86,13 +86,13 @@ class TvController(private val context: Context) : TvDiscovery.Listener, RemoteS
     } }
     fun select(tv: TvDiscovery.FoundTv) {
         if (selected == tv && (connectionJob?.isActive == true || connected || state == "Pairing")) return
-        selected = tv; manual = false; retryJob?.cancel(); session?.close(); connect(tv)
+        selected = tv; manual = false; retryJob?.cancel(); val old = session; session = null; old?.close(); connect(tv)
     }
     fun connectIp(host: String) {
         if (host.isBlank()) return
         manual = true
         val tv = TvDiscovery.FoundTv(host, host.trim(), 6466, emptyMap())
-        selected = tv; retryJob?.cancel(); session?.close(); connect(tv)
+        selected = tv; retryJob?.cancel(); val old = session; session = null; old?.close(); connect(tv)
     }
     private fun connect(tv: TvDiscovery.FoundTv) {
         connectionJob?.cancel()
@@ -128,14 +128,18 @@ class TvController(private val context: Context) : TvDiscovery.Listener, RemoteS
         } catch (e: Exception) { state = "Pairing"; detail = e.message ?: "Incorrect code" }
     } }
     private fun scheduleRetry(tv: TvDiscovery.FoundTv) {
-        retryJob?.cancel()
+        if (retryJob?.isActive == true) return
         retryJob = scope.launch {
-            for (delayMs in listOf(1000L, 2000L, 4000L, 8000L, 15000L)) {
+            val delays = listOf(1000L, 2000L, 4000L, 8000L, 15000L)
+            var attempt = 0
+            while (isActive) {
+                val delayMs = delays[attempt.coerceAtMost(delays.lastIndex)]
                 delay(delayMs)
                 if (!manual && !devices.containsKey(tv.serviceName)) return@launch
                 if (connected || state == "Pairing") return@launch
                 connect(tv)
                 connectionJob?.join()
+                attempt++
             }
         }
     }
@@ -199,7 +203,7 @@ private fun RemoteScreen(remote: TvController) {
             Row { key("←", KeyEvent.KEYCODE_DPAD_LEFT); key("OK", KeyEvent.KEYCODE_DPAD_CENTER); key("→", KeyEvent.KEYCODE_DPAD_RIGHT) }
             key("↓", KeyEvent.KEYCODE_DPAD_DOWN)
             Row { key("Back", KeyEvent.KEYCODE_BACK); key("Home", KeyEvent.KEYCODE_HOME) }
-            Row { key("Vol +", KeyEvent.KEYCODE_VOLUME_UP); key("Vol −", KeyEvent.KEYCODE_VOLUME_DOWN); key("Mute", KeyEvent.KEYCODE_VOLUME_MUTE) }
+            Row { key("Vol +", KeyEvent.KEYCODE_VOLUME_UP); key("Vol −", KeyEvent.KEYCODE_VOLUME_DOWN); key("Mute", KeyEvent.KEYCODE_MUTE) }
             Row { key("Play/Pause", KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE); key("Power", KeyEvent.KEYCODE_POWER) }
             Button(onClick = { remote.openApp("https://www.youtube.com") }, enabled = enabled && remote.appLinksAvailable) { Text("YouTube") }
             Row(verticalAlignment = Alignment.CenterVertically) {
