@@ -41,6 +41,7 @@ class ObserverService : AccessibilityService() {
         if (depth > 18 || budget[0]++ >= 240) return
         visit(node, path, path.substringBeforeLast('.', "").takeIf { it.isNotEmpty() })
         for (i in 0 until node.childCount.coerceAtMost(60)) {
+            if (budget[0]>=240) break
             val child = node.getChild(i) ?: continue
             try { walk(child, "$path.$i", depth+1, budget, visit) } finally { child.recycle() }
         }

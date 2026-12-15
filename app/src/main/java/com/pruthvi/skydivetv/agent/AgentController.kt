@@ -19,6 +19,8 @@ class AgentController(val companion: CompanionClient, private val remote: TvCont
     val activity=MutableStateFlow("")
     val log=MutableStateFlow<List<String>>(emptyList())
     val ocr=MutableStateFlow("")
+    private var ocrRevision = -1L
+    init { scope.launch { companion.screen.collect { if(it?.optLong("revision") != ocrRevision) ocr.value="" } } }
     private var task: Job?=null
     private var actions=0
     private val recognizer=TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
@@ -178,6 +180,7 @@ class AgentController(val companion: CompanionClient, private val remote: TvCont
             }
             currentCoroutineContext().ensureActive()
             check(companion.screen.value?.optLong("revision")==rev) { "OCR discarded: screen changed" }
+            ocrRevision=rev
             ocr.value=result.textBlocks.joinToString("\n") { b -> "${b.text} ${b.boundingBox}" }
             note("OCR (revision $rev, text evidence only): ${result.text.take(1000)}")
             check(result.text.isNotBlank()) { "Screen cannot currently be interpreted" }

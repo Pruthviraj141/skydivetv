@@ -73,6 +73,7 @@ class CompanionClient(context: Context, private val scope: CoroutineScope) {
                     override fun onSetSSLParameters(parameters: javax.net.ssl.SSLParameters) { parameters.endpointIdentificationAlgorithm="" }
                     override fun onOpen(handshake: ServerHandshake) { send(JSONObject().put("type","auth").put("token",token()).put("code",code).toString()) }
                     override fun onMessage(text: String) {
+                        if (socket !== this) return
                         if (text.length>2500000) { close(); return }
                         runCatching {
                             val m=JSONObject(text)
@@ -85,16 +86,18 @@ class CompanionClient(context: Context, private val scope: CoroutineScope) {
                         }.onFailure { status.value="Invalid companion response: ${it.message}" }
                     }
                     override fun onClose(code: Int, reason: String, remote: Boolean) {
+                        ended.complete(Unit)
+                        if (socket !== this) return
                         authorised.value=false; screen.value=null; status.value="Companion disconnected: $reason"
                         pending.values.forEach { it.completeExceptionally(IllegalStateException(status.value)) }; pending.clear(); ended.complete(Unit)
                     }
-                    override fun onError(error: Exception) { status.value="Companion error: ${error.message}"; ended.complete(Unit) }
+                    override fun onError(error: Exception) { if (socket !== this) { ended.complete(Unit); return }; status.value="Companion error: ${error.message}"; ended.complete(Unit) }
                 }
                 socket=client; client.setSocketFactory(tls.socketFactory); client.connectionLostTimeout=20
                 try { client.connect(); withTimeout(20000) { while(!authorised.value && !ended.isCompleted) delay(50) }; ended.await() }
                 catch(e: CancellationException) { client.close(); throw e }
                 catch(e: Exception) { status.value="Companion connection failed: ${e.message}" }
-                finally { client.close(); authorised.value=false }
+                finally { client.close(); if(socket === client) authorised.value=false }
                 delay(delayMs); delayMs=(delayMs*2).coerceAtMost(15000)
             }
         }
@@ -107,5 +110,5 @@ class CompanionClient(context: Context, private val scope: CoroutineScope) {
         try { socket?.send(data.put("id",id).put("action",action).toString()); return withTimeout(7000) { wait.await() } }
         finally { pending.remove(id); android.util.Log.d("SkyDiveAgent","$action round trip ${android.os.SystemClock.elapsedRealtime()-start}ms") }
     }
-    fun close() { connection?.cancel(); connection=null; socket?.close(); socket=null; authorised.value=false; screen.value=null }
+    fun close() { connection?.cancel(); connection=null; val old=socket; socket=null; old?.close(); pending.values.forEach { it.cancel() }; pending.clear(); authorised.value=false; screen.value=null }
 }
