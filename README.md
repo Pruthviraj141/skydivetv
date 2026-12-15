@@ -34,7 +34,7 @@ For optional Groq, enter your API key on the phone in Voice and Groq settings an
 
 ## Final V1 agent
 
-Update both APKs from the same successful Actions run. Existing application IDs are preserved. Debug signing may differ between GitHub runners: if Android reports an incompatible signature, uninstall that app and reinstall; uninstalling the phone app deletes saved pairing and keys. No private signing key is committed.
+Update both APKs from the same successful Actions run. Existing application IDs are preserved. This release introduces a private persistent signing key held only in GitHub Actions secrets. Existing APKs signed by the old runner-specific debug key may need a one-time uninstall before installation; future APKs from this workflow use the same key. Uninstalling the phone app deletes saved pairing and keys. No private signing key is committed.
 
 In Voice and Groq settings select a key slot, paste a key and Save. You can also paste multiple `NAME=value` lines in order: primary, backup 1, backup 2, optional backup 3. Four encrypted slots accept the credentials you own; choose a primary explicitly. Enable authorised backups only if wanted. Authentication failures disable that credential until it is saved again. Rate limits impose one shared cooldown and never trigger key rotation. Validate credentials/models checks the models endpoint without exposing keys. The phone has one persistent OkHttp client (Apache 2.0, LICENSE-OkHttp) with cancellation-aware calls.
 
@@ -50,4 +50,4 @@ Download `SkyDiveTV-Companion-debug`, **unzip the downloaded artifact**, and tra
 
 ## Unified release update
 
-Download both APK artifacts from the same successful build run and unzip each artifact before installation. Because GitHub Actions uses a fresh standard debug signing key on each runner, Android may reject in-place updates with `INSTALL_FAILED_UPDATE_INCOMPATIBLE`. If that happens, uninstall **only the affected app** and install its new APK. Reinstalling the phone app loses saved remote pairing and Groq keys; re-enter them on the phone. Reinstalling the TV companion requires enabling Accessibility and approving its code again. No keys or pairing credentials are included in the APKs.
+Download both APK artifacts from the same successful build run and unzip each artifact before installation. This release switches from runner-specific debug signing to a private persistent key. Android may reject this one-time transition with `INSTALL_FAILED_UPDATE_INCOMPATIBLE`. If that happens, uninstall **only the affected app** and install its new APK. Future updates from this workflow should install in place. Reinstalling the phone app loses saved remote pairing and Groq keys; re-enter them on the phone. Reinstalling the TV companion requires enabling Accessibility and approving its code again. No keys or pairing credentials are included in the APKs.

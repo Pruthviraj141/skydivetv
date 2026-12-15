@@ -15,6 +15,18 @@ android {
         versionName = "0.4"
     }
     buildFeatures { compose = true; buildConfig = true }
+    signingConfigs {
+        getByName("debug") {
+            val store = System.getenv("SKYDIVE_SIGNING_STORE")?.let { file(it) }
+            val password = System.getenv("SKYDIVE_SIGNING_PASSWORD")
+            if (store?.isFile == true && !password.isNullOrBlank()) {
+                storeFile = store
+                storePassword = password
+                keyAlias = "skydivetv"
+                keyPassword = password
+            }
+        }
+    }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
 }

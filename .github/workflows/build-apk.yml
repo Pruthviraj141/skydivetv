@@ -39,13 +39,38 @@ jobs:
         with:
           packages: platform-tools platforms;android-35 build-tools;35.0.0
       - uses: gradle/actions/setup-gradle@v4
+      - name: Configure persistent APK signing
+        env:
+          SKYDIVE_SIGNING_STORE_B64: ${{ secrets.SKYDIVE_SIGNING_STORE_B64 }}
+        run: |
+          python3 - <<'PY'
+          import base64, os, pathlib
+          value = os.environ.get('SKYDIVE_SIGNING_STORE_B64', '')
+          if not value:
+              raise SystemExit('Missing private APK signing keystore secret')
+          store = pathlib.Path(os.environ['RUNNER_TEMP']) / 'skydivetv.p12'
+          store.write_bytes(base64.b64decode(value, validate=True))
+          store.chmod(0o600)
+          with open(os.environ['GITHUB_ENV'], 'a') as f:
+              f.write('SKYDIVE_SIGNING_STORE=' + str(store) + '\n')
+          PY
       - name: Build companion and check Android API compatibility
+        env:
+          SKYDIVE_SIGNING_PASSWORD: ${{ secrets.SKYDIVE_SIGNING_PASSWORD }}
         run: ./gradlew :tv-companion:assembleDebug :tv-companion:lintDebug
       - name: Validate companion APK before upload
         run: python3 tools/validate_companion_apk.py tv-companion/build/outputs/apk/debug/tv-companion-debug.apk 26 apk-validation/current
       - name: Build mobile when affected or requested
         if: steps.scope.outputs.mobile == 'true'
+        env:
+          SKYDIVE_SIGNING_PASSWORD: ${{ secrets.SKYDIVE_SIGNING_PASSWORD }}
         run: ./gradlew :app:testDebugUnitTest :app:assembleDebug
+      - name: Verify mobile signature matches companion
+        if: steps.scope.outputs.mobile == 'true'
+        run: |
+          mobile=$($ANDROID_HOME/build-tools/35.0.0/apksigner verify --print-certs app/build/outputs/apk/debug/app-debug.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+          companion=$($ANDROID_HOME/build-tools/35.0.0/apksigner verify --print-certs tv-companion/build/outputs/apk/debug/tv-companion-debug.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+          test -n "$mobile" && test "$mobile" = "$companion"
       - uses: actions/upload-artifact@v4
         if: steps.scope.outputs.mobile == 'true'
         with:
