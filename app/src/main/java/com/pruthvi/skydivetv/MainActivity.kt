@@ -1,9 +1,12 @@
 package com.pruthvi.skydivetv
 
 import android.content.Context
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkRequest
+import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
 import android.os.Bundle
 import android.view.KeyEvent
@@ -24,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.unit.dp
 import com.pruthvi.skydivetv.protocol.*
@@ -58,6 +62,7 @@ class TvController(private val context: Context) : TvDiscovery.Listener, RemoteS
     private var connectionJob: Job? = null
     private var retryJob: Job? = null
     private var selected: TvDiscovery.FoundTv? = null
+    private var wifiNetwork: Network? = null
     private var manual = false
     val contextForAgent: Context get() = context
     val agent = AgentController(CompanionClient(context, scope), this, scope)
@@ -79,12 +84,23 @@ class TvController(private val context: Context) : TvDiscovery.Listener, RemoteS
     val connected get() = session?.isReady == true
 
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
-        override fun onAvailable(network: Network) { scope.launch { restartDiscovery() } }
-        override fun onLost(network: Network) { scope.launch { session?.fail("NETWORK_LOST", "Network changed"); restartDiscovery() } }
+        override fun onAvailable(network: Network) { scope.launch {
+            if (wifiNetwork != null && wifiNetwork != network) {
+                agent.stop(); session?.fail("NETWORK_CHANGED", "Wi-Fi changed"); agent.companion.close()
+            }
+            wifiNetwork = network
+            restartDiscovery()
+        } }
+        override fun onLost(network: Network) { scope.launch {
+            if (wifiNetwork == network) {
+                wifiNetwork = null; agent.stop(); session?.fail("NETWORK_LOST", "Wi-Fi disconnected")
+                agent.companion.close(); restartDiscovery()
+            }
+        } }
     }
     fun start() {
         multicastLock = wifi.createMulticastLock("SkyDiveTV-mDNS").apply { setReferenceCounted(false); acquire() }
-        connectivity.registerNetworkCallback(NetworkRequest.Builder().build(), networkCallback)
+        connectivity.registerNetworkCallback(NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(), networkCallback)
         discovery.start()
         companionDiscovery.start()
     }
@@ -105,10 +121,11 @@ class TvController(private val context: Context) : TvDiscovery.Listener, RemoteS
         if (selected?.serviceName == serviceName && !connected) state = "Unavailable"
     } }
     override fun onStateChanged(running: Boolean, error: String?) { scope.launch {
-        if (error != null) { state = "Discovery unavailable"; detail = error }
+        if (error != null && !ready) { state = "Discovery unavailable"; detail = error }
     } }
     fun select(tv: TvDiscovery.FoundTv) {
         if (selected == tv && (connectionJob?.isActive == true || connected || state == "Pairing")) return
+        agent.stop()
         selected = tv; manual = false; companionPin = companionByHost[tv.host] ?: agent.companion.savedPin(tv.serviceName,tv.host); agent.companion.close()
         retryJob?.cancel(); val old = session; session = null; ready = false; old?.close(); connect(tv)
     }
@@ -116,6 +133,7 @@ class TvController(private val context: Context) : TvDiscovery.Listener, RemoteS
         if (host.isBlank()) return
         manual = true
         val tv = TvDiscovery.FoundTv(host, host.trim(), 6466, emptyMap())
+        agent.stop()
         selected = tv; companionPin = companionByHost[tv.host] ?: agent.companion.savedPin(tv.serviceName,tv.host); agent.companion.close()
         retryJob?.cancel(); val old = session; session = null; ready = false; old?.close(); connect(tv)
     }
@@ -131,6 +149,7 @@ class TvController(private val context: Context) : TvDiscovery.Listener, RemoteS
         if (pin.isBlank()) { agent.companion.status.value = "Companion not found on this TV. Check Accessibility and Wi-Fi."; return }
         agent.companion.connect(tv.host, pin, code, tv.serviceName)
     }
+    fun reconnectCompanion() { connectCompanionIfReady() }
     private fun connect(tv: TvDiscovery.FoundTv) {
         connectionJob?.cancel()
         connectionJob = scope.launch {
@@ -190,6 +209,9 @@ class TvController(private val context: Context) : TvDiscovery.Listener, RemoteS
     suspend fun executeAgentText(text: String) { withContext(Dispatchers.IO) {
         ensureActive(); val s = session ?: error("Remote disconnected"); s.sendText(text)
     } }
+    suspend fun executeAgentAppLink(link: String) { withContext(Dispatchers.IO) {
+        ensureActive(); val s = session ?: error("Remote disconnected"); s.launchApp(link)
+    } }
     fun agentSendKey(code: Int) { val s = session ?: return; scope.launch(Dispatchers.IO) {
         runCatching { s.sendKey(code, RemoteSession.Direction.SHORT) }.onFailure { s.fail("SEND_FAILED", it.message ?: "Send failed") }
     } }
@@ -226,10 +248,12 @@ class TvController(private val context: Context) : TvDiscovery.Listener, RemoteS
 
 @Composable
 private fun RemoteScreen(remote: TvController) {
+    val context = LocalContext.current
+    val uiPrefs = remember { context.getSharedPreferences("ui_settings", Context.MODE_PRIVATE) }
     var code by remember { mutableStateOf("") }
     var ip by remember { mutableStateOf("") }
     var text by remember { mutableStateOf("") }
-    var light by remember { mutableStateOf(false) }
+    var light by remember { mutableStateOf(uiPrefs.getBoolean("light",false)) }
     var diagnostics by remember { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
     val colors = if (light) lightColorScheme(primary = Color(0xFF264CB5))
@@ -237,6 +261,10 @@ private fun RemoteScreen(remote: TvController) {
     MaterialTheme(colorScheme = colors) {
         val enabled = remote.ready
         val companionReady by remote.agent.companion.authorised.collectAsState()
+        val companionStatus by remote.agent.companion.status.collectAsState()
+        val screen by remote.agent.companion.screen.collectAsState()
+        val agentState by remote.agent.state.collectAsState()
+        val agentAction by remote.agent.activity.collectAsState()
         @Composable fun remoteKey(label: String, code: Int, modifier: Modifier = Modifier) {
             val interaction = remember { MutableInteractionSource() }
             val pressed by interaction.collectIsPressedAsState()
@@ -245,7 +273,7 @@ private fun RemoteScreen(remote: TvController) {
                 onClick = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); remote.sendKey(code) },
                 enabled = enabled,
                 interactionSource = interaction,
-                modifier = modifier.scale(scale),
+                modifier = modifier.defaultMinSize(minHeight = 48.dp).scale(scale),
                 contentPadding = PaddingValues(horizontal = 8.dp)
             ) { Text(label) }
         }
@@ -257,7 +285,7 @@ private fun RemoteScreen(remote: TvController) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(remote.tvIdentity.ifBlank { "SkyDiveTV" }, style = MaterialTheme.typography.titleLarge)
-                    Text(if (enabled) "TV connected · Agent ${if (companionReady) "ready" else "setup needed"}" else remote.state, color = MaterialTheme.colorScheme.primary)
+                    Text(if (enabled) "TV connected · Companion ${if (companionReady) "connected" else "setup needed"}" else remote.state, color = MaterialTheme.colorScheme.primary)
                 }
                 remoteKey("⏻", KeyEvent.KEYCODE_POWER, Modifier.size(52.dp))
             }
@@ -299,8 +327,16 @@ private fun RemoteScreen(remote: TvController) {
             AgentPanel(remote)
             TextButton(onClick = { diagnostics = !diagnostics }) { Text("Settings & diagnostics") }
             if (diagnostics) {
-                Row(verticalAlignment = Alignment.CenterVertically) { Text("Light theme"); Switch(light, { light = it }) }
-                Text("Remote: ${remote.state} · Companion: ${remote.agent.companion.status.collectAsState().value}")
+                Row(verticalAlignment = Alignment.CenterVertically) { Text("Light theme"); Switch(light, { light = it; uiPrefs.edit().putBoolean("light",it).apply() }) }
+                Text("Remote: ${remote.state} · ${remote.detail}")
+                Text("Companion: $companionStatus")
+                Text("TV: ${remote.tvIdentity.ifBlank { "none" }} · ${remote.tvHost.ifBlank { "no address" }}")
+                Text("Screen: ${screen?.optString("packageName").orEmpty()} · revision ${screen?.optLong("revision") ?: 0} · ${screen?.optLong("timestamp") ?: 0}")
+                Text("Agent: $agentState · $agentAction")
+                Button(onClick = {
+                    val report = "SkyDiveTV diagnostics\nRemote: ${remote.state}\nTV: ${remote.tvIdentity} ${remote.tvHost}\nCompanion: $companionStatus\nScreen package: ${screen?.optString("packageName").orEmpty()}\nScreen revision: ${screen?.optLong("revision") ?: 0}\nAgent: $agentState"
+                    context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("SkyDiveTV diagnostics", report))
+                }) { Text("Copy sanitized diagnostics") }
                 OutlinedTextField(ip, { ip = it }, label = { Text("Manual IP fallback") }, singleLine = true)
                 Button(onClick = { remote.connectIp(ip) }, enabled = ip.isNotBlank()) { Text("Connect to IP") }
             }

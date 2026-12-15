@@ -21,7 +21,7 @@ class ObserverService : AccessibilityService() {
     val handler = Handler(Looper.getMainLooper())
     var server: CompanionServer? = null
     private var advertisement: NsdManager.RegistrationListener? = null
-    private var revision = 0L
+    @Volatile private var revision = 0L
     private var signature = ""
     private var latest = JSONObject()
     private var generation = 0L
@@ -163,8 +163,8 @@ class ObserverService : AccessibilityService() {
         if (now-lastShot < 1000) { server?.send(JSONObject().put("type","screenshot").put("id",id).put("error","Capture throttled")); return }
         lastShot=now
         observe(true)
-        val rev=revision; val gen=generation
-        ScreenshotApi30.capture(this,id,rev,{ gen == generation }) { server?.send(it) }
+        val rev=revision
+        ScreenshotApi30.capture(this,id,rev,{ rev == revision }) { server?.send(it) }
 
     }
 }

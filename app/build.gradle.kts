@@ -11,8 +11,8 @@ android {
         applicationId = "com.pruthvi.skydivetv"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.4"
+        versionCode = 3
+        versionName = "0.5"
     }
     buildFeatures { compose = true; buildConfig = true }
     signingConfigs {

@@ -15,6 +15,7 @@ import com.pruthvi.skydivetv.TvController
 fun AgentPanel(remote: TvController) {
     val agent=remote.agent
     val context=LocalContext.current
+    val voicePrefs=remember { context.getSharedPreferences("voice_settings",android.content.Context.MODE_PRIVATE) }
     val uiScope=rememberCoroutineScope()
     var transcriptionJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val voice=remember { VoiceController(context) { agent.execute(it) } }
@@ -25,9 +26,12 @@ fun AgentPanel(remote: TvController) {
         owner?.lifecycle?.addObserver(observer)
         onDispose { agent.onInterrupt=null; transcriptionJob?.cancel(); voice.close(); owner?.lifecycle?.removeObserver(observer) }
     }
-    var provider by remember { mutableStateOf("Android") }
-    var language by remember { mutableStateOf("Automatic") }
-    val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if(ok) { if(provider=="Groq") voice.startGroq() else voice.start(language) } }
+    var provider by remember { mutableStateOf(voicePrefs.getString("provider","Android") ?: "Android") }
+    var language by remember { mutableStateOf(voicePrefs.getString("language","Automatic") ?: "Automatic") }
+    val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if(ok) { if(provider=="Groq") voice.startGroq() else voice.start(language) }
+        else voice.fail("Microphone permission denied. Allow microphone access in Android app settings.")
+    }
     val status by agent.companion.status.collectAsState()
     val screen by agent.companion.screen.collectAsState()
     val state by agent.state.collectAsState()
@@ -38,8 +42,8 @@ fun AgentPanel(remote: TvController) {
     val partial by voice.transcript.collectAsState()
     val voiceError by voice.error.collectAsState()
     var code by remember { mutableStateOf("") }
+    var fingerprintConfirmed by remember(remote.tvIdentity,remote.companionPin) { mutableStateOf(false) }
     var command by remember { mutableStateOf("") }
-    var setup by remember { mutableStateOf(false) }
     var settings by remember { mutableStateOf(false) }
     var keyEntry by remember { mutableStateOf("") }
     var keySlot by remember { mutableStateOf(agent.groq.primary) }
@@ -61,24 +65,34 @@ fun AgentPanel(remote: TvController) {
     val focused=nodes?.let { a -> (0 until a.length()).map { a.getJSONObject(it) }.firstOrNull { it.optBoolean("focused") } }
     Text("Focus: ${focused?.optString("text")?.ifBlank { focused.optString("description") }.orEmpty()}")
     if(remote.ready && !authorised) {
-        Text(if(remote.companionPin.isBlank()) "Open SkyDiveTV Companion on the TV and enable its Accessibility service. Keep both devices on the same Wi-Fi." else "Open SkyDiveTV Companion on the TV, then enter its six-digit approval code once.")
-        if(remote.companionPin.isNotBlank()) {
+        val saved = agent.companion.hasSavedToken(remote.tvIdentity)
+        Text(when {
+            remote.companionPin.isBlank() -> "Companion not found on this TV. Open it on the TV, enable Accessibility, and check Wi-Fi."
+            agent.companion.connecting -> "Connecting to the TV companion…"
+            saved && status.contains("Authorization rejected",true) -> "On the TV, tap Forget authorised phone and Start / new authorization code, then approve below."
+            saved -> "Saved companion connection unavailable. Check TV Accessibility and Wi-Fi, then retry."
+            else -> "Open Companion on the TV and enter its six-digit approval code once."
+        })
+        if(remote.companionPin.isNotBlank() && !agent.companion.connecting && (!saved || status.contains("Authorization rejected",true))) {
+            Text("Check that the TV shows fingerprint ending ${remote.companionPin.takeLast(12)} before approving.")
+            Row { Checkbox(fingerprintConfirmed,{fingerprintConfirmed=it}); Text("Fingerprint matches TV") }
             OutlinedTextField(code,{code=it.filter(Char::isDigit).take(6)},label={Text("Companion approval code")},singleLine=true)
-            Button(onClick={remote.authoriseCompanion(code);code=""},enabled=code.length==6) { Text("Connect agent") }
+            Button(onClick={remote.authoriseCompanion(code);code=""},enabled=code.length==6 && fingerprintConfirmed) { Text("Connect agent") }
         }
+        if(saved && !agent.companion.connecting) TextButton(onClick={remote.reconnectCompanion()}) { Text("Retry companion") }
     }
     TextButton(onClick={settings=!settings}) { Text("Voice and Groq settings") }
     if(settings) {
-        Row { listOf("Android","Groq").forEach { choice -> TextButton(onClick={provider=choice}) { Text(if(provider==choice) "✓ $choice" else choice) } } }
+        Row { listOf("Android","Groq").forEach { choice -> TextButton(onClick={provider=choice; voicePrefs.edit().putString("provider",choice).apply()}) { Text(if(provider==choice) "✓ $choice" else choice) } } }
         Text("Groq audio sends your recording to Groq only when Groq mode is selected.")
         Text("Recognition language")
-        Row { listOf("Automatic","en-IN","hi-IN","mr-IN").forEach { option -> TextButton(onClick={language=option}) { Text(if(language==option) "✓ $option" else option) } } }
+        Row { listOf("Automatic","en-IN","hi-IN","mr-IN").forEach { option -> TextButton(onClick={language=option; voicePrefs.edit().putString("language",option).apply()}) { Text(if(language==option) "✓ $option" else option) } } }
         Row { Checkbox(checked=groqEnabled,onCheckedChange={groqEnabled=it; agent.groq.enabled=it}); Text("Use Groq for unclear instructions") }
         Row { (1..4).forEach { slot -> TextButton(onClick={keySlot=slot; keyEntry=""}) { Text("Key $slot${if(agent.groq.hasKey(slot)) " saved" else ""}") } } }
         OutlinedTextField(keyEntry,{keyEntry=it},label={Text("Masked key $keySlot, or paste KEY=value lines")},visualTransformation=androidx.compose.ui.text.input.PasswordVisualTransformation())
         Button(onClick={
             val keys=keyEntry.lines().map { it.substringAfter('=',it).trim() }.filter { it.isNotBlank() }
-            if(keys.size>1) keys.take(4).forEachIndexed { i,value -> agent.groq.saveKey(value,i+1) } else agent.groq.saveKey(keyEntry,keySlot)
+            if(keys.size>1) keys.take(4).forEachIndexed { i,value -> agent.groq.saveKey(value,i+1) } else agent.groq.saveKey(keys.firstOrNull().orEmpty(),keySlot)
             keyEntry=""; validation="Keys encrypted and saved"
         },enabled=keyEntry.isNotBlank()) { Text("Save keys") }
         TextButton(onClick={agent.groq.primary=keySlot; validation="Primary key $keySlot"}) { Text("Use key $keySlot as primary") }
@@ -91,16 +105,27 @@ fun AgentPanel(remote: TvController) {
         OutlinedTextField(intentModel,{intentModel=it; agent.groq.model=it},label={Text("Intent model")})
 
     }
-    Text("Voice: $voiceState ${if(voiceError.isNotBlank()) "· $voiceError" else ""}")
+    val progress=when {
+        voiceState=="LISTENING" -> "Listening…"
+        voiceState=="TRANSCRIBING" -> "Transcribing…"
+        state=="INTERPRETING" -> "Understanding…"
+        state in listOf("EXECUTING","OBSERVING","WAITING") -> "Executing… $activity"
+        state=="COMPLETED" -> "Completed"
+        state=="RESULT_UNKNOWN" -> "Command sent; outcome not confirmed"
+        state=="FAILED" -> "Could not complete: $activity"
+        else -> "Ready for a command"
+    }
+    Text(progress)
+    if(voiceError.isNotBlank()) Text(voiceError,color=MaterialTheme.colorScheme.error)
     if(voiceState=="FAILED" && provider=="Android" && agent.groq.hasKey()) TextButton(onClick={provider="Groq"}) { Text("Retry with Groq audio (uploads recording)") }
     Row {
         Button(onClick={
             if(voiceState=="LISTENING") {
                 if(provider=="Groq") { val file=voice.finishGroq(); val id=voice.sessionId; if(file!=null) transcriptionJob=uiScope.launch {
-                    try { voice.setGroqResult(agent.groq.transcribe(file),id) } catch(e:kotlinx.coroutines.CancellationException) { throw e } catch(e:Exception) { voice.setGroqError(e.message ?: "Transcription failed") } finally { file.delete() }
+                    try { voice.setGroqResult(agent.groq.transcribe(file),id) } catch(e:kotlinx.coroutines.CancellationException) { throw e } catch(e:Exception) { voice.setGroqError(e.message ?: "Transcription failed",id) } finally { file.delete() }
                 } } else voice.finish()
             } else {
-                transcriptionJob?.cancel(); agent.stop()
+                transcriptionJob?.cancel(); agent.stop(); command=""
                 if(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED) { if(provider=="Groq") voice.startGroq() else voice.start(language) }
                 else permission.launch(Manifest.permission.RECORD_AUDIO)
             }
@@ -110,10 +135,9 @@ fun AgentPanel(remote: TvController) {
     if(partial.isNotBlank()) Text("Heard: $partial")
     OutlinedTextField(command,{command=it},label={Text("Edit or type TV instruction")})
     Row {
-        Button(onClick={transcriptionJob?.cancel(); voice.cancel(); agent.execute(command)},enabled=remote.ready && command.isNotBlank()) { Text("Execute") }
+        Button(onClick={transcriptionJob?.cancel(); voice.cancel(); agent.execute(command)},enabled=remote.ready && command.isNotBlank() && voiceState !in listOf("LISTENING","TRANSCRIBING")) { Text("Execute") }
         Button(onClick={transcriptionJob?.cancel(); voice.cancel(); agent.stop()}) { Text("Stop") }
     }
-    Text(currentGoal)
-    Text("$state · $activity")
+    if(currentGoal.isNotBlank()) Text("Goal: $currentGoal")
     log.takeLast(6).forEach { Text(it) }
 }

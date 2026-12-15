@@ -49,6 +49,7 @@ class AgentController(val companion: CompanionClient, private val remote: TvCont
             try {
                 state.value="INTERPRETING"; note("Understanding instruction")
                 val input=instruction.trim(); check(input.isNotBlank()) { "Enter a command" }
+                currentGoal.value=input
                 check(!Regex("(?i)\\b(buy|purchase|subscribe|payment|account|uninstall|reset|permission|password|allow|grant|install|delete|remove)\\b").containsMatchIn(input)) { "Sensitive task requires manual control" }
                 val screen=companion.screen.value
                 val app=screen?.optString("packageName").orEmpty()
@@ -60,7 +61,7 @@ class AgentController(val companion: CompanionClient, private val remote: TvCont
                 check(goals.none { it.intent=="UNKNOWN" }) { "Instruction unclear; edit it or enable Groq fallback" }
                 if(goals.any { it.intent in listOf("STOP","CANCEL") }) { stop(); return@launch }
                 lastInstruction=input
-                withTimeout(120000) { goals.forEach { goal -> currentCoroutineContext().ensureActive(); check(session==generation); currentGoal.value=goal.toString(); runGoal(goal) } }
+                withTimeout(120000) { goals.forEach { goal -> currentCoroutineContext().ensureActive(); check(session==generation); runGoal(goal) } }
                 if(!uncertain) lastSuccess=input; state.value=if(uncertain) "RESULT_UNKNOWN" else "COMPLETED"; note(if(uncertain) "Actions delivered; outcome not fully verified" else "Goal verified")
             } catch(e: CancellationException) { state.value="CANCELLED"; note("Stopped") }
             catch(e: Exception) { state.value="FAILED"; note(e.message ?: "Task failed") }
@@ -90,8 +91,8 @@ class AgentController(val companion: CompanionClient, private val remote: TvCont
             "TYPE_TEXT" -> type(goal.target)
             "READ_SCREEN" -> read()
             "SEARCH","PLAY_CONTENT" -> workflow(goal)
-            "NEXT_ITEM" -> directKey(87,"Next media item")
-            "PREVIOUS_ITEM" -> directKey(88,"Previous media item")
+            "NEXT_ITEM" -> adjacentItem(true)
+            "PREVIOUS_ITEM" -> adjacentItem(false)
             "CORRECT_TASK" -> error("Please name the corrected target or query")
             else -> error("Unsupported goal ${goal.intent}")
         }
@@ -152,10 +153,21 @@ class AgentController(val companion: CompanionClient, private val remote: TvCont
     }
     suspend fun select(name: String) {
         val visited=mutableMapOf<String,Int>()
+        val browsed=mutableSetOf<String>()
+        var missing=0
         repeat(16) {
             val s=observe(); val all=nodes(s)
             val target=Navigation.target(s,name)
-            if (target==null) { read(); error("Target '$name' absent or ambiguous; OCR provides text only, no verified focus") }
+            if (target==null) {
+                val matches=all.count { Navigation.score(label(it),name)>=80 && it.optBoolean("clickable") }
+                check(matches<2) { "Several visible items match '$name'; specify which one" }
+                val visible=all.joinToString("|") { label(it) }.take(800)
+                check(missing<8 && browsed.add(s.optString("packageName")+s.optString("focusedNodeId")+visible)) { "Target '$name' not found in reachable TV items" }
+                check(all.any { it.optBoolean("focused") }) { "Target '$name' is not visible and TV focus is unavailable" }
+                missing++; note("Looking further down for $name")
+                try { key("DOWN") } catch(e:CancellationException) { throw e } catch(e:Exception) { error("Could not browse further for '$name': ${e.message}") }
+                return@repeat
+            }
             check(!Regex("(?i)(purchase|subscribe|buy|payment|reset|uninstall|permission|account|allow|grant|delete|remove)").containsMatchIn(label(target))) { "Sensitive target requires manual confirmation" }
             val focused=all.firstOrNull { it.optBoolean("focused") }
             if (focused?.optString("id")==target.optString("id")) { key("OK"); return }
@@ -168,7 +180,7 @@ class AgentController(val companion: CompanionClient, private val remote: TvCont
                 }!=null) { "Click accepted, expected transition unconfirmed" }; note("Click produced an observed transition"); return
             }
             if (node("FOCUS_NODE",target,s)) {
-                val next=change(s) { nodes(it).any { n -> n.optBoolean("focused") && label(n).equals(label(target),true) && n.optString("resourceId")==target.optString("resourceId") } }
+                val next=change(s) { nodes(it).any { n -> n.optBoolean("focused") && n.optString("id")==target.optString("id") } }
                 if (next!=null) { key("OK"); return }
             }
             if(companion.screen.value?.optLong("revision") != s.optLong("revision")) return@repeat
@@ -188,8 +200,17 @@ class AgentController(val companion: CompanionClient, private val remote: TvCont
         error("Target not reached within navigation limit")
     }
     suspend fun open(name: String) {
+        if(!companion.authorised.value) {
+            if(Navigation.appAlias(name)=="youtube" && remote.appLinksAvailable) {
+                state.value="EXECUTING"; note("Opening YouTube through TV remote")
+                remote.executeAgentAppLink("https://www.youtube.com")
+                uncertain=true; note("YouTube link sent; app launch cannot be verified without Companion")
+                return
+            }
+            error("TV companion is needed to find and open installed apps. Enable its Accessibility service and connect it first.")
+        }
         val apps=companion.request("APPS").getJSONArray("apps")
-        val matches=(0 until apps.length()).map { apps.getJSONObject(it) }.filter { Navigation.appAlias(it.getString("name"))==Navigation.appAlias(name) || it.getString("packageName")==name }
+        val matches=(0 until apps.length()).map { apps.getJSONObject(it) }.filter { Navigation.appAlias(it.getString("name"))==Navigation.appAlias(name) || it.getString("packageName")==name }.distinctBy { it.getString("packageName") }
         val app=matches.singleOrNull() ?: error("Installed TV app '$name' absent or ambiguous")
         val before=observe(); if(before.optString("packageName")==app.getString("packageName")) return
         guard()
@@ -232,6 +253,18 @@ class AgentController(val companion: CompanionClient, private val remote: TvCont
         check(position in 1..cards.size) { "Which item? No unambiguous visible content collection with $position items" }
         select(label(cards[position-1]))
     }
+    private suspend fun adjacentItem(forward:Boolean) {
+        if(companion.authorised.value) {
+            val screen=try { observe() } catch(e:CancellationException) { throw e } catch(e:Exception) { null }
+            if(screen!=null) {
+                val cards=Navigation.content(screen)
+                val current=cards.indexOfFirst { it.optString("id")==screen.optString("focusedNodeId") }
+                val next=current+(if(forward) 1 else -1)
+                if(current>=0 && next in cards.indices) { select(label(cards[next])); return }
+            }
+        }
+        directKey(if(forward) 87 else 88,if(forward) "Next media item" else "Previous media item")
+    }
     private suspend fun workflow(goal:AgentGoal) {
         if(goal.app.isNotBlank()) open(goal.app)
         var entered=false; var submitted=false; var selected=false
@@ -247,7 +280,11 @@ class AgentController(val companion: CompanionClient, private val remote: TvCont
                     if(all.any { Navigation.normal(label(it)) in listOf("pause","pause video","pause playback","विराम") }) { note("Playback indicated by visible Pause control"); return }
                     uncertain=true; note("Selected content; playback could not be verified"); return
                 }
-                if(submitted && cards.isNotEmpty()) {
+                if(submitted && cards.isEmpty()) {
+                    note("Waiting for search results")
+                    if(change(s,5000)!=null) return@repeat
+                    failed="Search submitted but results are not observable"
+                } else if(submitted && cards.isNotEmpty()) {
                     if(goal.intent=="SEARCH") { note("Search results observed"); return }
                     val ranked=cards.sortedByDescending { Navigation.score(label(it),goal.query) }
                     val candidate=ranked.firstOrNull { Navigation.score(label(it),goal.query)>=60 }
@@ -333,23 +370,28 @@ class AgentController(val companion: CompanionClient, private val remote: TvCont
 
     suspend fun read() {
         val s=observe(); val text=nodes(s).map { label(it) }.filter { it.isNotBlank() }.distinct()
-        if(text.isNotEmpty() && s.optString("focusedNodeId").isNotBlank()) { note(text.joinToString(" · ").take(1000)); return }
+        if(text.isNotEmpty()) { note(text.joinToString(" · ").take(1000)); return }
         val image=companion.request("SCREENSHOT")
         check(!image.has("error")) { image.optString("error") }
         latestImage=image
         val rev=image.getLong("revision")
         val bytes=Base64.decode(image.getString("jpeg"),Base64.NO_WRAP)
         val bitmap=BitmapFactory.decodeByteArray(bytes,0,bytes.size) ?: error("Invalid screenshot")
+        val result=suspendCancellableCoroutine<com.google.mlkit.vision.text.Text> { cont ->
+            runCatching {
+                recognizer.process(InputImage.fromBitmap(bitmap,0))
+                    .addOnSuccessListener { if(cont.isActive) cont.resume(it) }
+                    .addOnFailureListener { if(cont.isActive) cont.resumeWithException(it) }
+                    .addOnCompleteListener { bitmap.recycle() }
+            }.onFailure { bitmap.recycle(); if(cont.isActive) cont.resumeWithException(it) }
+        }
         try {
-            val result=kotlin.coroutines.suspendCoroutine<com.google.mlkit.vision.text.Text> { cont ->
-                recognizer.process(InputImage.fromBitmap(bitmap,0)).addOnSuccessListener { cont.resume(it) }.addOnFailureListener { cont.resumeWithException(it) }
-            }
             currentCoroutineContext().ensureActive()
             check(companion.screen.value?.optLong("revision")==rev) { "OCR discarded: screen changed" }
             ocrRevision=rev
             ocr.value=result.textBlocks.joinToString("\n") { b -> "${b.text} ${b.boundingBox}" }
             note("OCR (revision $rev, text evidence only): ${result.text.take(1000)}")
             check(result.text.isNotBlank()) { "Screen cannot currently be interpreted" }
-        } finally { bitmap.recycle() }
+        } finally { if(!bitmap.isRecycled) bitmap.recycle() }
     }
 }

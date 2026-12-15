@@ -15,7 +15,8 @@ class SetupActivity : Activity() {
         val service = ObserverService.instance
         status.text = "Accessibility: ${if (service == null) "disabled — enable in Settings" else "enabled"}\n" +
             "Connection: ${service?.server?.status ?: "stopped"}\nObserving: ${service?.server?.authorised == true}\n" +
-            "TLS fingerprint (enter on phone once):\n${service?.server?.fingerprint ?: "Enable service first"}\n" +
+            "TLS fingerprint: ${service?.server?.fingerprint ?: "Enable service first"}\n" +
+            "Confirm ending on phone: ${service?.server?.fingerprint?.replace(":","")?.takeLast(12) ?: "—"}\n" +
             "Authorization code: ${service?.server?.code ?: "—"} (valid 5 minutes after Start)"
         handler.postDelayed(this, 1000)
     } }

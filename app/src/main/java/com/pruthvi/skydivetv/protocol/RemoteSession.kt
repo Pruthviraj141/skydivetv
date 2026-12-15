@@ -361,9 +361,9 @@ class RemoteSession(
       m.hasRemoteKeyInject() -> "KeyInject(${m.remoteKeyInject.keyCode}, ${m.remoteKeyInject.direction})"
       m.hasRemoteStart() -> "Start(started=${m.remoteStart.started})"
       m.hasRemoteSetVolumeLevel() -> m.remoteSetVolumeLevel.let { "Volume(${it.volumeLevel}/${it.volumeMax}, muted=${it.volumeMuted})" }
-      m.hasRemoteImeKeyInject() -> m.remoteImeKeyInject.let { "ImeKeyInject(app=${it.appInfo.appPackage}, counter=${it.appInfo.counter}, field=${it.textFieldStatus.counterField}, text='${it.textFieldStatus.value}')" }
-      m.hasRemoteImeBatchEdit() -> m.remoteImeBatchEdit.let { b -> "ImeBatchEdit(counter=${b.imeCounter}, field=${b.fieldCounter}, ${b.editInfoList.joinToString { "'${it.textFieldStatus.value}'@${it.textFieldStatus.start}" }})" }
-      m.hasRemoteImeShowRequest() -> "ImeShowRequest(field=${m.remoteImeShowRequest.remoteTextFieldStatus.counterField}, text='${m.remoteImeShowRequest.remoteTextFieldStatus.value}')"
+      m.hasRemoteImeKeyInject() -> m.remoteImeKeyInject.let { "ImeKeyInject(app=${it.appInfo.appPackage}, counter=${it.appInfo.counter}, field=${it.textFieldStatus.counterField}, textLength=${it.textFieldStatus.value.length})" }
+      m.hasRemoteImeBatchEdit() -> m.remoteImeBatchEdit.let { b -> "ImeBatchEdit(counter=${b.imeCounter}, field=${b.fieldCounter}, edits=${b.editInfoCount})" }
+      m.hasRemoteImeShowRequest() -> "ImeShowRequest(field=${m.remoteImeShowRequest.remoteTextFieldStatus.counterField})"
       m.hasRemoteAppLinkLaunchRequest() -> "AppLink(${m.remoteAppLinkLaunchRequest.appLink})"
       m.hasRemoteError() -> "Error"
       else -> "Other"

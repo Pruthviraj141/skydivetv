@@ -10,11 +10,12 @@ import java.io.ByteArrayOutputStream
 /** Loaded only by the guarded API 30+ path. */
 @android.annotation.TargetApi(30)
 internal object ScreenshotApi30 {
+    private val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
     fun capture(service:AccessibilityService,id:String,rev:Long,valid:()->Boolean,send:(JSONObject)->Unit) {
         service.takeScreenshot(Display.DEFAULT_DISPLAY,service.mainExecutor,object : AccessibilityService.TakeScreenshotCallback {
             override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
                 val buffer=result.hardwareBuffer
-                try {
+                worker.execute { try {
                     val hw=Bitmap.wrapHardwareBuffer(buffer,result.colorSpace) ?: error("No bitmap")
                     val copy=hw.copy(Bitmap.Config.ARGB_8888,false); hw.recycle()
                     val scale=960f/maxOf(copy.width,copy.height)
@@ -25,7 +26,7 @@ internal object ScreenshotApi30 {
                     if (!valid()) error("Screen changed during capture")
                     send(JSONObject().put("type","screenshot").put("id",id).put("revision",rev).put("width",width).put("height",height).put("jpeg",Base64.encodeToString(bytes.toByteArray(),Base64.NO_WRAP)))
                 } catch(e: Exception) { send(JSONObject().put("type","screenshot").put("id",id).put("error",e.message)) }
-                finally { buffer.close() }
+                finally { buffer.close() } }
             }
             override fun onFailure(code: Int) { send(JSONObject().put("type","screenshot").put("id",id).put("error","Screenshot unavailable/protected (Android error $code)")) }
         })

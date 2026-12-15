@@ -8,7 +8,6 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import kotlinx.coroutines.flow.MutableStateFlow
-import java.util.Locale
 
 class VoiceController(private val context:Context, private val submit:(String)->Unit) {
     val state=MutableStateFlow("IDLE")
@@ -21,12 +20,14 @@ class VoiceController(private val context:Context, private val submit:(String)->
     private var started=0L
     val sessionId get()=generation
     private val handler=android.os.Handler(android.os.Looper.getMainLooper())
+    fun fail(message:String) { cancel(); state.value="FAILED"; error.value=message }
     private fun bound(id:Int) { handler.postDelayed({ if(id==generation && state.value in listOf("LISTENING","TRANSCRIBING")) { cancel(); error.value="20-second speech limit reached; retry a shorter instruction" } },20000) }
     fun start(language:String="Automatic", preferOnDevice:Boolean=true) {
         cancel(); val id=++generation; transcript.value=""; error.value=""
         if(!SpeechRecognizer.isRecognitionAvailable(context)) { state.value="FAILED"; error.value="No Android speech recognition service installed"; return }
         val onDevice=preferOnDevice && android.os.Build.VERSION.SDK_INT>=31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
-        recognizer=if(onDevice) SpeechRecognizer.createOnDeviceSpeechRecognizer(context) else SpeechRecognizer.createSpeechRecognizer(context)
+        recognizer=runCatching { if(onDevice) SpeechRecognizer.createOnDeviceSpeechRecognizer(context) else SpeechRecognizer.createSpeechRecognizer(context) }
+            .getOrElse { fail("Speech service could not start: ${it.message ?: "unavailable"}"); return }
         recognizer?.setRecognitionListener(object:RecognitionListener {
             private fun valid()=id==generation
             override fun onReadyForSpeech(params:Bundle?) { if(valid()) state.value="LISTENING" }
@@ -35,13 +36,14 @@ class VoiceController(private val context:Context, private val submit:(String)->
             override fun onBufferReceived(buffer:ByteArray?) {}
             override fun onEndOfSpeech() { if(valid()) state.value="TRANSCRIBING" }
             override fun onError(code:Int) { if(valid()) {
-                if(onDevice && code in listOf(12,13)) { start(language,false); return }
+                if(onDevice && code in listOf(12,13)) { handler.post { if(valid()) start(language,false) }; return }
                 generation++; state.value="FAILED"
                 error.value=when(code) {
                     SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone permission denied. Allow it in Android app settings."
                     SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT, SpeechRecognizer.ERROR_SERVER -> "Speech service unavailable. Check internet or retry with Groq audio."
                     SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "No clear speech heard. Retry or edit the command."
                     SpeechRecognizer.ERROR_AUDIO -> "Microphone busy or unavailable. Close other recording apps and retry."
+                    SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Speech recognizer busy. Wait a moment and retry."
                     12,13 -> "This speech language is unavailable. Select another language or use Groq audio."
                     else -> "Speech recognition error $code. Retry or use Groq audio."
                 }
@@ -84,8 +86,8 @@ class VoiceController(private val context:Context, private val submit:(String)->
         catch(e:Exception) { file?.delete(); state.value="FAILED"; error.value="Recording too short or failed"; return null }
         finally { recorder?.release(); recorder=null }
     }
-    fun setGroqResult(text:String,id:Int=sessionId) { if(id!=generation) return; generation++; transcript.value=text; state.value="COMPLETED"; submit(text) }
-    fun setGroqError(message:String) { error.value=message; state.value="FAILED" }
+    fun setGroqResult(text:String,id:Int=sessionId) { if(id!=generation) return; generation++; transcript.value=text; if(text.isBlank()) { state.value="FAILED"; error.value="No speech heard in recording" } else { state.value="COMPLETED"; submit(text) } }
+    fun setGroqError(message:String,id:Int=sessionId) { if(id!=generation) return; fail(message) }
     fun finish() { if(state.value=="LISTENING") { state.value="TRANSCRIBING"; recognizer?.stopListening() } }
     fun cancel() { generation++; handler.removeCallbacksAndMessages(null); cleanup(); recorder?.let { runCatching { it.stop() }; it.release() }; recorder=null; audio?.delete(); audio=null; state.value="CANCELLED" }
     private fun cleanup() { recognizer?.destroy(); recognizer=null }

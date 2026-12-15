@@ -21,7 +21,7 @@ object IntentParser {
         val c=count(n)
         if(n in listOf("up","down","left","right")) return listOf(AgentGoal("MOVE_FOCUS",direction=n.uppercase()))
         if(n in listOf("ok","select focused item","play that","open it")) return listOf(AgentGoal("SELECT_ITEM",target="highlighted item"))
-        Regex("(?i)^(?:select|play|open) (?:the )?(first|second|third|1|2|3) (?:video|item|one|result)$").matchEntire(n)?.let {
+        Regex("(?i)^(?:select|play|open) (?:the )?(first|second|third|1|2|3) (?:video|item|one|(?:search )?result)$").matchEntire(n)?.let {
             val order=when(it.groupValues[1]) { "first","1"->1; "second","2"->2; else->3 }
             return listOf(AgentGoal("SELECT_ITEM",ordinal=order))
         }

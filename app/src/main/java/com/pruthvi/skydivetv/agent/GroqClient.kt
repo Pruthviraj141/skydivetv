@@ -77,12 +77,19 @@ class GroqClient(context:Context) {
         }
         error("No authorised Groq credential available; save a valid key or enable authorised backups")
     }
-    suspend fun validateModels():String { val a=send("models").getJSONArray("data"); return (0 until a.length()).map { a.getJSONObject(it).getString("id") }.filter { it in listOf(model,advancedModel,visionModel,"whisper-large-v3-turbo") }.joinToString(", ") }
+    suspend fun validateModels():String {
+        val a=send("models").getJSONArray("data")
+        val available=(0 until a.length()).map { a.getJSONObject(it).getString("id") }.toSet()
+        val configured=listOf(model,advancedModel,visionModel,"whisper-large-v3-turbo").distinct()
+        return "Available: ${configured.filter { it in available }.joinToString().ifBlank { "none" }}"+
+            configured.filter { it !in available }.takeIf { it.isNotEmpty() }?.let { "; unavailable: ${it.joinToString()}" }.orEmpty()
+    }
     suspend fun structured(system:String,input:String,schema:JSONObject,selectedModel:String=model,jpeg:String?=null):JSONObject {
         val content:Any=if(jpeg==null) input else JSONArray().put(JSONObject().put("type","text").put("text",input)).put(JSONObject().put("type","image_url").put("image_url",JSONObject().put("url","data:image/jpeg;base64,$jpeg")))
         val messages=JSONArray().put(JSONObject().put("role","system").put("content",system)).put(JSONObject().put("role","user").put("content",content))
         val request=JSONObject().put("model",selectedModel).put("messages",messages).put("max_completion_tokens",1200).put("response_format",JSONObject().put("type","json_schema").put("json_schema",JSONObject().put("name","tv_decision").put("strict",true).put("schema",schema)))
         if(selectedModel.startsWith("openai/gpt-oss")) request.put("reasoning_effort","low")
+        if(selectedModel.startsWith("qwen/")) request.put("reasoning_effort","none")
         val result=send("chat/completions",request.toString().toRequestBody("application/json".toMediaType()))
         return JSONObject(result.getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content"))
     }
@@ -94,7 +101,7 @@ class GroqClient(context:Context) {
         return AgentGoal(g.getString("intent"),g.getString("target"),g.getString("direction"),g.getInt("count"),g.getString("app"),g.getString("query"),g.getInt("ordinal"))
     }
     suspend fun transcribe(file:java.io.File):String {
-        try { val body=MultipartBody.Builder().setType(MultipartBody.FORM).addFormDataPart("model","whisper-large-v3-turbo").addFormDataPart("file","speech.m4a",file.readBytes().toRequestBody("audio/mp4".toMediaType())).build(); return send("audio/transcriptions",body).getString("text").trim() }
+        try { val bytes=withContext(Dispatchers.IO) { file.readBytes() }; val body=MultipartBody.Builder().setType(MultipartBody.FORM).addFormDataPart("model","whisper-large-v3-turbo").addFormDataPart("file","speech.m4a",bytes.toRequestBody("audio/mp4".toMediaType())).build(); return send("audio/transcriptions",body).getString("text").trim() }
         finally { file.delete() }
     }
 }

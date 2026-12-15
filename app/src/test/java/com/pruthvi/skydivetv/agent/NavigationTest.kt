@@ -12,5 +12,14 @@ class NavigationTest {
   assertEquals(2,IntentParser.parse("Open YouTube and search for Simon and Garfunkel").size)
   assertEquals("Simon and Garfunkel",IntentParser.parse("Open YouTube and search for Simon and Garfunkel")[1].query)
   assertEquals(2,IntentParser.parse("Play the second video").single().ordinal)
+  assertEquals(2,IntentParser.parse("Select the second search result").single().ordinal)
+ }
+ @Test fun usesChildTitleForClickableTvCardWithoutCollectionMetadata() {
+  val s=JSONObject("""{"revision":2,"nodes":[
+    {"id":"n.1","parentId":"n","text":"","enabled":true,"clickable":true,"bounds":[0,100,200,220]},
+    {"id":"n.1.0","parentId":"n.1","text":"Marathi Songs","enabled":true,"clickable":false,"bounds":[0,150,200,180]},
+    {"id":"n.2","parentId":"n","text":"Java Tutorials","enabled":true,"clickable":true,"bounds":[210,100,410,220]}]}""")
+  assertEquals("n.1",Navigation.target(s,"Marathi Songs")?.getString("id"))
+  assertEquals(2,Navigation.content(s).size)
  }
 }
