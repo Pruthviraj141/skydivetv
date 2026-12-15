@@ -17,6 +17,12 @@ object IntentParser {
     fun parse(input:String, activeApp:String=""):List<AgentGoal> {
         val n=norm(input); if(n.isBlank()) return listOf(AgentGoal("UNKNOWN"))
         val c=count(n)
+        Regex("(?i)^(?:open |launch )(.+?) and search for (.+)$").matchEntire(input.trim())?.let {
+            return listOf(AgentGoal("OPEN_APP",app=it.groupValues[1].trim()),AgentGoal("SEARCH",query=it.groupValues[2].trim()))
+        }
+        Regex("(?i)^go home,? open (.+?) and search for (.+)$").matchEntire(input.trim())?.let {
+            return listOf(AgentGoal("GO_HOME"),AgentGoal("OPEN_APP",app=it.groupValues[1].trim()),AgentGoal("SEARCH",query=it.groupValues[2].trim()))
+        }
         if(Regex("^(stop|cancel|रुको|थांब|band karo|बंद करो)$").matches(n)) return listOf(AgentGoal("STOP"))
         if(Regex("^(go home|home|होम|ghar jao|घरी जा)$").matches(n)) return listOf(AgentGoal("GO_HOME"))
         if(Regex("^(go back|back|वापस|मागे जा|peeche jao)$").matches(n)) return listOf(AgentGoal("GO_BACK"))
@@ -31,7 +37,7 @@ object IntentParser {
         if(Regex("(previous|पिछला|मागचा)").containsMatchIn(n)) return listOf(AgentGoal("PREVIOUS_ITEM"))
         val open=Regex("(?i)^(?:open |launch |खोलो |उघड |चालू कर |सुरू कर )(.+?)(?: (?:खोलो|उघड|open))?$").matchEntire(input.trim())
         if(open!=null) return listOf(AgentGoal("OPEN_APP",app=open.groupValues[1].trim()))
-        Regex("(?i)^(.+?) (?:खोलो|उघड)$").matchEntire(input.trim())?.let { return listOf(AgentGoal("OPEN_APP",app=it.groupValues[1].trim())) }
+        Regex("(?i)^(.+?) (?:खोलो|उघड|kholo)$").matchEntire(input.trim())?.let { return listOf(AgentGoal("OPEN_APP",app=it.groupValues[1].trim())) }
         val search=Regex("(?i)^(?:search for |search |find |ढूंढो |शोधा )(.+)$").matchEntire(input.trim())
         if(search!=null) return listOf(AgentGoal("SEARCH",query=search.groupValues[1].trim()))
         val select=Regex("(?i)^(?:select |click |choose |निवडा |चुनो )(.+)$").matchEntire(input.trim())

@@ -32,6 +32,7 @@ fun AgentPanel(remote: TvController) {
     var setup by remember { mutableStateOf(false) }
     var settings by remember { mutableStateOf(false) }
     var keyEntry by remember { mutableStateOf("") }
+    var intentModel by remember { mutableStateOf(agent.groq.model) }
     var language by remember { mutableStateOf("Automatic") }
     LaunchedEffect(partial) { if(partial.isNotBlank()) command=partial }
     LaunchedEffect(remote.ready,remote.tvHost) { if(remote.ready && remote.tvHost.isNotBlank() && pin.isNotBlank()) agent.companion.connect(remote.tvHost,pin,"") }
@@ -55,7 +56,7 @@ fun AgentPanel(remote: TvController) {
         Row { Checkbox(checked=agent.groq.enabled,onCheckedChange={agent.groq.enabled=it}); Text("Use Groq for unclear instructions") }
         OutlinedTextField(keyEntry,{keyEntry=it},label={Text(if(agent.groq.hasKey()) "Groq key saved (enter to replace)" else "Groq API key")},visualTransformation=androidx.compose.ui.text.input.PasswordVisualTransformation())
         Button(onClick={agent.groq.saveKey(keyEntry); keyEntry=""},enabled=keyEntry.isNotBlank()) { Text("Save key") }
-        OutlinedTextField(agent.groq.model,{agent.groq.model=it},label={Text("Intent model")})
+        OutlinedTextField(intentModel,{intentModel=it; agent.groq.model=it},label={Text("Intent model")})
         Text("Native speech recognition. Groq audio mode is not available in this build.")
     }
     Text("Voice: $voiceState ${if(voiceError.isNotBlank()) "· $voiceError" else ""}")
