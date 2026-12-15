@@ -131,10 +131,10 @@ class AgentController(val companion: CompanionClient, private val remote: TvCont
     suspend fun key(action: String) {
         val code=when(action) { "UP"->19; "DOWN"->20; "LEFT"->21; "RIGHT"->22; "OK"->23; "HOME"->3; "BACK"->4; "PLAY_PAUSE"->85; "VOLUME_UP"->24; "VOLUME_DOWN"->25; "MUTE"->91; else->error("Unsupported command: $action") }
         val before=observe()
-        if(action=="OK") requireSafeScreen(before)
+        if(action=="OK") { requireSafeScreen(before); check(nodes(before).any { it.optBoolean("focused") && !it.optBoolean("password") }) { "Cannot verify focused target; manual confirmation required" } }
         if(action=="OK") check(!nodes(before).any { it.optBoolean("focused") && sensitive(label(it)) }) { "Sensitive action requires manual confirmation" }
         guard(); note("Sending $action"); remote.executeAgentKey(code)
-        val after=change(before)
+        val after=change(before,if(action in listOf("UP","DOWN","LEFT","RIGHT")) 700 else 2200)
         if (action in listOf("VOLUME_UP","VOLUME_DOWN","MUTE","PLAY_PAUSE")) { note("Command sent; result unknown without observable player/volume state"); error("Result unknown; use manual control to confirm") }
         check(after != null) { "$action sent; no observable change — result unknown" }
         note("$action: screen changed")
