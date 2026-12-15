@@ -33,7 +33,7 @@ object IntentParser {
         Regex("(?i)^go home,? open (.+?) and search for (.+)$").matchEntire(input.trim())?.let {
             return listOf(AgentGoal("GO_HOME"),AgentGoal("OPEN_APP",app=it.groupValues[1].trim()),AgentGoal("SEARCH",query=it.groupValues[2].trim()))
         }
-        if(Regex("^(stop|cancel|रुको|थांब|band karo|बंद करो)$").matches(n)) return listOf(AgentGoal("STOP"))
+        if(Regex("^(stop|cancel|रुको|थांब|band karo|बंद करो)(?:$| .*)").matches(n)) return listOf(AgentGoal("STOP"))
         if(Regex("^(go home|home|होम|ghar jao|घरी जा)$").matches(n)) return listOf(AgentGoal("GO_HOME"))
         if(Regex("^(go back|back|वापस|मागे जा|peeche jao)$").matches(n)) return listOf(AgentGoal("GO_BACK"))
         if(Regex("^(read|describe|what is on|screen|स्क्रीन|स्क्रीन वाच).*").matches(n)) return listOf(AgentGoal("READ_SCREEN"))

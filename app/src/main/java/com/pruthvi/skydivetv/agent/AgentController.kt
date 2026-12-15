@@ -66,6 +66,7 @@ class AgentController(val companion: CompanionClient, private val remote: TvCont
         }
     }
     private suspend fun runGoal(goal:AgentGoal) {
+        textUsed=false
         if(goal.intent in listOf("STOP","CANCEL")) { stop(); return }
         check(remote.ready) { "TV remote disconnected" }
         when(goal.intent) {
@@ -123,7 +124,7 @@ class AgentController(val companion: CompanionClient, private val remote: TvCont
     }
     private fun requireSafeScreen(s: JSONObject) {
         val visible=nodes(s).joinToString(" ") { label(it) }
-        check(!Regex("(?i)(confirm purchase|payment method|credit card|factory reset|subscribe now|grant permission|switch account|uninstall app)").containsMatchIn(visible)) { "Sensitive screen: use manual control and explicit confirmation" }
+        check(!Regex("(?i)(confirm purchase|payment method|credit card|factory reset|subscribe now|grant permission|switch account|uninstall app|sign in|log in|login|password|खरीद|खरेदी|भुगतान|पासवर्ड)").containsMatchIn(visible)) { "Sensitive screen: use manual control and explicit confirmation" }
     }
     private fun sensitive(text: String)=Regex("(?i)\\b(buy|purchase|subscribe|payment|account|reset|uninstall|grant|allow|delete|remove|install)\\b").containsMatchIn(text)
     suspend fun key(action: String) {
@@ -197,7 +198,7 @@ class AgentController(val companion: CompanionClient, private val remote: TvCont
         val field=nodes(before).firstOrNull { it.optBoolean("editable") && it.optBoolean("focused") && !it.optBoolean("password") } ?: error("No observable focused editable field; type manually")
         textUsed=true
         val expected: Int
-        if(remote.imeAvailable) { remote.executeAgentText(text); expected=field.optInt("textLength",0)+text.length }
+        if(remote.imeAvailable && field.optInt("textLength",0)==0) { remote.executeAgentText(text); expected=text.length }
         else {
             val result=companion.request("TYPE_TEXT",JSONObject().put("revision",before.getLong("revision")).put("nodeId",field.getString("id")).put("text",text))
             check(result.optString("status")=="accepted") { result.optString("error") }; expected=text.length
@@ -244,7 +245,7 @@ class AgentController(val companion: CompanionClient, private val remote: TvCont
                     if(goal.intent=="SEARCH") { note("Search results observed"); return }
                     val ranked=cards.sortedByDescending { Navigation.score(label(it),goal.query) }
                     val candidate=ranked.firstOrNull { Navigation.score(label(it),goal.query)>=60 }
-                    if(candidate!=null) { select(label(candidate)); selected=true; return@repeat }
+                    if(candidate!=null) { selected=true; select(label(candidate)); return@repeat }
                     failed="Results visible but no sufficiently relevant title; choose a matching candidate"
                 } else if(editable!=null && !entered) {
                     check(goal.query.isNotBlank()) { "What should I search for?" }
@@ -268,6 +269,7 @@ class AgentController(val companion: CompanionClient, private val remote: TvCont
             } catch(e:CancellationException) { throw e }
             catch(e:Exception) {
                 if(e.message?.contains("Sensitive",true)==true || !remote.ready || !companion.authorised.value) throw e
+                if(selected) { uncertain=true; note("Content activation attempted; playback could not be independently verified"); return }
                 if(entered && !submitted) throw IllegalStateException("Text entry attempted; not repeating an uncertain write. ${e.message}")
                 val refreshed=observe(); val signature=refreshed.optLong("revision").toString()+e.message
                 check(strategies.add(signature) && groq.enabled && groq.hasKey()) { e.message ?: "No safe recovery" }
