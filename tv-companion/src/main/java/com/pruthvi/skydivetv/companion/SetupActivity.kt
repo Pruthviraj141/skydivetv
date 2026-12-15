@@ -27,7 +27,7 @@ class SetupActivity : Activity() {
         layout.addView(status)
         fun button(label: String, action: () -> Unit) { layout.addView(Button(this).apply { text = label; setOnClickListener { action() } }) }
         button("Accessibility settings") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-        button("Start / new authorization code") { ObserverService.instance?.startEndpoint() }
+        button("Start / new authorization code") { ObserverService.instance?.let { it.startEndpoint(); it.server?.newCode() } }
         button("Stop and disconnect") { ObserverService.instance?.stopEndpoint() }
         button("Forget authorised phone") { ObserverService.instance?.forgetPhone() }
         setContentView(ScrollView(this).apply { addView(layout) })

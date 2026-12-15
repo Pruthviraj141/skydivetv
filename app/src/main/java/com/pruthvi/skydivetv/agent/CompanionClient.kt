@@ -29,6 +29,7 @@ class CompanionClient(context: Context, private val scope: CoroutineScope) {
     private val prefs=context.getSharedPreferences("agent_identity",0)
     private var socket: WebSocketClient?=null
     private var connection: Job?=null
+    val connecting get() = connection?.isActive == true
     private val pending=ConcurrentHashMap<String,CompletableDeferred<JSONObject>>()
     private var receivedAt=0L
     val fresh get()=authorised.value && android.os.SystemClock.elapsedRealtime()-receivedAt < 5000
@@ -38,21 +39,29 @@ class CompanionClient(context: Context, private val scope: CoroutineScope) {
             init(KeyGenParameterSpec.Builder("agent_token",KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT).setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build())
         }.generateKey()
     }
-    private fun saveToken(token: String) {
+    private fun saveToken(token: String, identity: String) {
         val cipher=Cipher.getInstance("AES/GCM/NoPadding"); cipher.init(Cipher.ENCRYPT_MODE,key())
-        prefs.edit().putString("token",Base64.encodeToString(cipher.iv+cipher.doFinal(token.toByteArray()),Base64.NO_WRAP)).apply()
+        prefs.edit().putString("token_$identity",Base64.encodeToString(cipher.iv+cipher.doFinal(token.toByteArray()),Base64.NO_WRAP)).apply()
     }
-    private fun token(): String = runCatching {
-        val data=Base64.decode(prefs.getString("token","").orEmpty(),Base64.NO_WRAP)
+    private fun token(identity: String): String = runCatching {
+        val data=Base64.decode(prefs.getString("token_$identity","").orEmpty(),Base64.NO_WRAP)
         val cipher=Cipher.getInstance("AES/GCM/NoPadding"); cipher.init(Cipher.DECRYPT_MODE,key(),GCMParameterSpec(128,data.copyOfRange(0,12)))
         String(cipher.doFinal(data.copyOfRange(12,data.size)))
     }.getOrDefault("")
-    fun connect(host: String, fingerprint: String, code: String) {
+    fun connect(host: String, fingerprint: String, code: String, identity: String) {
         close()
         val pin=fingerprint.replace(":","").replace(" ","").uppercase()
         if (!pin.matches(Regex("[0-9A-F]{64}"))) { status.value="Enter the full SHA-256 fingerprint shown on TV"; return }
-        if (prefs.getString("pin","") != pin) prefs.edit().remove("token").apply()
-        prefs.edit().putString("pin",pin).putString("host",host).apply()
+        if (prefs.getString("pin_$identity","") != pin) {
+            if (prefs.getString("pin","") == pin && prefs.contains("token"))
+                prefs.edit().putString("token_$identity",prefs.getString("token","")).apply()
+            else prefs.edit().remove("token_$identity").apply()
+        }
+        prefs.edit().putString("pin_$identity",pin).apply()
+        if (token(identity).isBlank() && code.isBlank()) {
+            status.value="Companion found on this TV. Open Companion on the TV and enter its six-digit approval code."
+            return
+        }
         connection=scope.launch(Dispatchers.IO) {
             var delayMs=1000L
             while(isActive) {
@@ -71,14 +80,14 @@ class CompanionClient(context: Context, private val scope: CoroutineScope) {
                 val client=object : WebSocketClient(URI("wss://$host:6470")) {
                     // The explicitly approved certificate pin replaces DNS hostname authentication for local IPs.
                     override fun onSetSSLParameters(parameters: javax.net.ssl.SSLParameters) { parameters.endpointIdentificationAlgorithm="" }
-                    override fun onOpen(handshake: ServerHandshake) { send(JSONObject().put("type","auth").put("token",token()).put("code",code).toString()) }
+                    override fun onOpen(handshake: ServerHandshake) { send(JSONObject().put("type","auth").put("token",token(identity)).put("code",code).toString()) }
                     override fun onMessage(text: String) {
                         if (this@CompanionClient.socket !== this) return
                         if (text.length>2500000) { close(); return }
                         runCatching {
                             val m=JSONObject(text)
                             when(m.optString("type")) {
-                                "authorised" -> { saveToken(m.getString("token")); authorised.value=true; status.value="Companion authorised · accessibility enabled" }
+                                "authorised" -> { saveToken(m.getString("token"),identity); authorised.value=true; status.value="Companion authorised · accessibility enabled" }
                                 "screen" -> { ScreenState.parse(m); screen.value=m; receivedAt=android.os.SystemClock.elapsedRealtime() }
                                 "error" -> status.value=m.optString("error")
                             }
@@ -94,20 +103,27 @@ class CompanionClient(context: Context, private val scope: CoroutineScope) {
                     override fun onError(error: Exception) { if (this@CompanionClient.socket !== this) { ended.complete(Unit); return }; status.value="Companion error: ${error.message}"; ended.complete(Unit) }
                 }
                 socket=client; client.setSocketFactory(tls.socketFactory); client.connectionLostTimeout=20
-                try { client.connect(); withTimeout(20000) { while(!authorised.value && !ended.isCompleted) delay(50) }; ended.await() }
+                try { client.connect(); withTimeout(25000) { while(!authorised.value && !ended.isCompleted) delay(50) }; ended.await() }
                 catch(e: CancellationException) { client.close(); throw e }
                 catch(e: Exception) { status.value="Companion connection failed: ${e.message}" }
                 finally { client.close(); if(socket === client) authorised.value=false }
+                if (status.value.contains("Authorization rejected",true)) return@launch
                 delay(delayMs); delayMs=(delayMs*2).coerceAtMost(15000)
             }
         }
     }
-    fun savedPin()=prefs.getString("pin","").orEmpty()
+    fun savedPin(identity: String, host: String)=prefs.getString("pin_$identity",null)
+        ?: if(prefs.getString("host","")==host) prefs.getString("pin","").orEmpty() else ""
+    fun hasSavedToken(identity: String)=token(identity).isNotBlank()
     suspend fun request(action: String, data: JSONObject=JSONObject()): JSONObject {
         check(authorised.value) { "Companion not authorised" }
         val id=UUID.randomUUID().toString(); val wait=CompletableDeferred<JSONObject>(); pending[id]=wait
         val start=android.os.SystemClock.elapsedRealtime()
-        try { socket?.send(data.put("id",id).put("action",action).toString()); return withTimeout(7000) { wait.await() } }
+        try {
+            val client=socket?.takeIf { it.isOpen } ?: error("Companion socket disconnected")
+            client.send(data.put("id",id).put("action",action).toString())
+            return withTimeout(7000) { wait.await() }
+        }
         finally { pending.remove(id); android.util.Log.d("SkyDiveAgent","$action round trip ${android.os.SystemClock.elapsedRealtime()-start}ms") }
     }
     fun close() { connection?.cancel(); connection=null; val old=socket; socket=null; old?.close(); pending.values.forEach { it.cancel() }; pending.clear(); authorised.value=false; screen.value=null }

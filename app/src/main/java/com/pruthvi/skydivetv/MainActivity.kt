@@ -10,6 +10,10 @@ import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -18,6 +22,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.unit.dp
 import com.pruthvi.skydivetv.protocol.*
 import com.pruthvi.skydivetv.agent.*
@@ -38,6 +45,11 @@ class TvController(private val context: Context) : TvDiscovery.Listener, RemoteS
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val preferences = context.getSharedPreferences("paired_tvs", Context.MODE_PRIVATE)
     private val discovery = TvDiscovery(context, this)
+    private val companionByHost = mutableMapOf<String, String>()
+    private val companionDiscovery = CompanionDiscovery(context) { host, pin -> scope.launch {
+        companionByHost[host] = pin
+        if (selected?.host == host) { companionPin = pin; connectCompanionIfReady() }
+    } }
     private val pairing = PairingManager()
     private val wifi = context.applicationContext.getSystemService(WifiManager::class.java)
     private val connectivity = context.getSystemService(ConnectivityManager::class.java)
@@ -61,6 +73,9 @@ class TvController(private val context: Context) : TvDiscovery.Listener, RemoteS
         private set
     var ready by mutableStateOf(false)
         private set
+    var companionPin by mutableStateOf("")
+        private set
+    val tvIdentity get() = selected?.serviceName.orEmpty()
     val connected get() = session?.isReady == true
 
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
@@ -71,14 +86,15 @@ class TvController(private val context: Context) : TvDiscovery.Listener, RemoteS
         multicastLock = wifi.createMulticastLock("SkyDiveTV-mDNS").apply { setReferenceCounted(false); acquire() }
         connectivity.registerNetworkCallback(NetworkRequest.Builder().build(), networkCallback)
         discovery.start()
+        companionDiscovery.start()
     }
     fun stop() {
         agent.close()
         retryJob?.cancel(); connectionJob?.cancel(); pairing.cancel(); session?.close()
-        discovery.stop(); runCatching { connectivity.unregisterNetworkCallback(networkCallback) }
+        discovery.stop(); companionDiscovery.stop(); runCatching { connectivity.unregisterNetworkCallback(networkCallback) }
         multicastLock?.release(); scope.cancel()
     }
-    private fun restartDiscovery() { discovery.stop(); devices.clear(); discovery.start() }
+    private fun restartDiscovery() { discovery.stop(); companionDiscovery.stop(); devices.clear(); discovery.start(); companionDiscovery.start() }
     override fun onFound(tv: TvDiscovery.FoundTv) { scope.launch {
         devices[tv.serviceName] = tv
         if (!manual && (selected == null || selected?.serviceName == tv.serviceName) &&
@@ -93,15 +109,28 @@ class TvController(private val context: Context) : TvDiscovery.Listener, RemoteS
     } }
     fun select(tv: TvDiscovery.FoundTv) {
         if (selected == tv && (connectionJob?.isActive == true || connected || state == "Pairing")) return
-        selected = tv; manual = false; retryJob?.cancel(); val old = session; session = null; ready = false; old?.close(); connect(tv)
+        selected = tv; manual = false; companionPin = companionByHost[tv.host] ?: agent.companion.savedPin(tv.serviceName,tv.host); agent.companion.close()
+        retryJob?.cancel(); val old = session; session = null; ready = false; old?.close(); connect(tv)
     }
     fun connectIp(host: String) {
         if (host.isBlank()) return
         manual = true
         val tv = TvDiscovery.FoundTv(host, host.trim(), 6466, emptyMap())
-        selected = tv; retryJob?.cancel(); val old = session; session = null; ready = false; old?.close(); connect(tv)
+        selected = tv; companionPin = companionByHost[tv.host] ?: agent.companion.savedPin(tv.serviceName,tv.host); agent.companion.close()
+        retryJob?.cancel(); val old = session; session = null; ready = false; old?.close(); connect(tv)
     }
     fun reconnect() { selected?.let { tv -> retryJob?.cancel(); connect(tv) } }
+    private fun connectCompanionIfReady() {
+        val tv = selected ?: return
+        if (ready && companionPin.isNotBlank() && !agent.companion.authorised.value && !agent.companion.connecting)
+            agent.companion.connect(tv.host, companionPin, "", tv.serviceName)
+    }
+    fun authoriseCompanion(code: String) {
+        val tv = selected ?: return
+        val pin = companionPin.ifBlank { agent.companion.savedPin(tv.serviceName,tv.host) }
+        if (pin.isBlank()) { agent.companion.status.value = "Companion not found on this TV. Check Accessibility and Wi-Fi."; return }
+        agent.companion.connect(tv.host, pin, code, tv.serviceName)
+    }
     private fun connect(tv: TvDiscovery.FoundTv) {
         connectionJob?.cancel()
         connectionJob = scope.launch {
@@ -176,6 +205,7 @@ class TvController(private val context: Context) : TvDiscovery.Listener, RemoteS
             ready = true; state = "Ready"; detail = "TV controls connected: ${selected?.serviceName ?: "TV"}"
             imeAvailable = session.activeFeatures and RemoteSession.FEATURE_IME != 0
             appLinksAvailable = session.activeFeatures and RemoteSession.FEATURE_APP_LINK != 0
+            connectCompanionIfReady()
         }
     } }
     override fun onClosed(session: RemoteSession, error: RemoteSession.RemoteException?) { scope.launch {
@@ -199,38 +229,80 @@ private fun RemoteScreen(remote: TvController) {
     var code by remember { mutableStateOf("") }
     var ip by remember { mutableStateOf("") }
     var text by remember { mutableStateOf("") }
-    val enabled = remote.ready
-    MaterialTheme(colorScheme = darkColorScheme()) {
-        Column(Modifier.fillMaxSize().background(Color(0xFF101116)).verticalScroll(rememberScrollState()).padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("SkyDiveTV", style = MaterialTheme.typography.headlineMedium)
-            Text(remote.state, color = MaterialTheme.colorScheme.primary)
-            Text(remote.detail)
-            if (remote.state == "Unavailable") Button(onClick = { remote.reconnect() }) { Text("Reconnect") }
+    var light by remember { mutableStateOf(false) }
+    var diagnostics by remember { mutableStateOf(false) }
+    val haptic = LocalHapticFeedback.current
+    val colors = if (light) lightColorScheme(primary = Color(0xFF264CB5))
+                 else darkColorScheme(primary = Color(0xFF9CB6FF), surface = Color(0xFF171A22), background = Color(0xFF0D1017))
+    MaterialTheme(colorScheme = colors) {
+        val enabled = remote.ready
+        @Composable fun remoteKey(label: String, code: Int, modifier: Modifier = Modifier) {
+            val interaction = remember { MutableInteractionSource() }
+            val pressed by interaction.collectIsPressedAsState()
+            val scale by animateFloatAsState(if (pressed) 0.94f else 1f, label = "key press")
+            Button(
+                onClick = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); remote.sendKey(code) },
+                enabled = enabled,
+                interactionSource = interaction,
+                modifier = modifier.scale(scale),
+                contentPadding = PaddingValues(horizontal = 8.dp)
+            ) { Text(label) }
+        }
+        Column(
+            Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
+                .verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(remote.tvIdentity.ifBlank { "SkyDiveTV" }, style = MaterialTheme.typography.titleLarge)
+                    Text(if (enabled) "TV connected" else remote.state, color = MaterialTheme.colorScheme.primary)
+                }
+                remoteKey("⏻", KeyEvent.KEYCODE_POWER, Modifier.size(52.dp))
+            }
+            if (!enabled || remote.detail.isNotBlank()) Text(remote.detail, style = MaterialTheme.typography.bodySmall)
+            if (remote.state == "Unavailable") Button(onClick = { remote.reconnect() }) { Text("Reconnect TV") }
             if (remote.devices.size > 1) remote.devices.values.forEach { tv ->
-                Button(onClick = { remote.select(tv) }) { Text(tv.serviceName + "  " + tv.host) }
+                TextButton(onClick = { remote.select(tv) }) { Text(tv.serviceName) }
             }
             if (remote.state == "Pairing") {
-                OutlinedTextField(value = code, onValueChange = { code = it.take(6) }, label = { Text("TV pairing code") }, singleLine = true)
-                Button(onClick = { remote.submitCode(code) }, enabled = code.length == 6) { Text("Pair") }
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(value = ip, onValueChange = { ip = it }, label = { Text("Manual IP fallback") }, modifier = Modifier.weight(1f), singleLine = true)
-                Button(onClick = { remote.connectIp(ip) }) { Text("Connect") }
+                OutlinedTextField(code, { code = it.filter(Char::isDigit).take(6) }, label = { Text("TV pairing code") }, singleLine = true)
+                Button(onClick = { remote.submitCode(code) }, enabled = code.length == 6) { Text("Pair TV") }
             }
             Spacer(Modifier.height(20.dp))
-            @Composable fun key(label: String, keyCode: Int) { Button(onClick = { remote.sendKey(keyCode) }, enabled = enabled, modifier = Modifier.padding(3.dp)) { Text(label) } }
-            key("↑", KeyEvent.KEYCODE_DPAD_UP)
-            Row { key("←", KeyEvent.KEYCODE_DPAD_LEFT); key("OK", KeyEvent.KEYCODE_DPAD_CENTER); key("→", KeyEvent.KEYCODE_DPAD_RIGHT) }
-            key("↓", KeyEvent.KEYCODE_DPAD_DOWN)
-            Row { key("Back", KeyEvent.KEYCODE_BACK); key("Home", KeyEvent.KEYCODE_HOME) }
-            Row { key("Vol +", KeyEvent.KEYCODE_VOLUME_UP); key("Vol −", KeyEvent.KEYCODE_VOLUME_DOWN); key("Mute", KeyEvent.KEYCODE_MUTE) }
-            Row { key("Play/Pause", KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE); key("Power", KeyEvent.KEYCODE_POWER) }
-            Button(onClick = { remote.openApp("https://www.youtube.com") }, enabled = enabled && remote.appLinksAvailable) { Text("YouTube") }
+            Box(Modifier.size(270.dp).background(MaterialTheme.colorScheme.surface, CircleShape)) {
+                remoteKey("▲", KeyEvent.KEYCODE_DPAD_UP, Modifier.align(Alignment.TopCenter).padding(top = 8.dp).size(68.dp))
+                remoteKey("◀", KeyEvent.KEYCODE_DPAD_LEFT, Modifier.align(Alignment.CenterStart).padding(start = 8.dp).size(68.dp))
+                remoteKey("OK", KeyEvent.KEYCODE_DPAD_CENTER, Modifier.align(Alignment.Center).size(78.dp))
+                remoteKey("▶", KeyEvent.KEYCODE_DPAD_RIGHT, Modifier.align(Alignment.CenterEnd).padding(end = 8.dp).size(68.dp))
+                remoteKey("▼", KeyEvent.KEYCODE_DPAD_DOWN, Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp).size(68.dp))
+            }
+            Spacer(Modifier.height(18.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                remoteKey("Back", KeyEvent.KEYCODE_BACK)
+                remoteKey("Home", KeyEvent.KEYCODE_HOME)
+                remoteKey("Play / Pause", KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                remoteKey("Vol −", KeyEvent.KEYCODE_VOLUME_DOWN)
+                remoteKey("Mute", KeyEvent.KEYCODE_MUTE)
+                remoteKey("Vol +", KeyEvent.KEYCODE_VOLUME_UP)
+            }
+            if (remote.appLinksAvailable) TextButton(onClick = { remote.openApp("https://www.youtube.com") }, enabled = enabled) { Text("Open YouTube") }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(value = text, onValueChange = { text = it }, label = { Text("TV keyboard") }, modifier = Modifier.weight(1f), singleLine = true)
+                OutlinedTextField(text, { text = it }, label = { Text("TV keyboard") }, modifier = Modifier.weight(1f), singleLine = true)
                 Button(onClick = { remote.sendText(text); text = "" }, enabled = enabled && remote.imeAvailable && text.isNotEmpty()) { Text("Send") }
             }
+            HorizontalDivider(Modifier.padding(vertical = 20.dp))
             AgentPanel(remote)
+            TextButton(onClick = { diagnostics = !diagnostics }) { Text("Settings & diagnostics") }
+            if (diagnostics) {
+                Row(verticalAlignment = Alignment.CenterVertically) { Text("Light theme"); Switch(light, { light = it }) }
+                Text("Remote: ${remote.state} · Companion: ${remote.agent.companion.status.collectAsState().value}")
+                OutlinedTextField(ip, { ip = it }, label = { Text("Manual IP fallback") }, singleLine = true)
+                Button(onClick = { remote.connectIp(ip) }, enabled = ip.isNotBlank()) { Text("Connect to IP") }
+            }
         }
     }
 }

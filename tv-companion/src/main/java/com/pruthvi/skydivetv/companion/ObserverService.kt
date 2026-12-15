@@ -6,6 +6,8 @@ import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.net.nsd.NsdManager
+import android.net.nsd.NsdServiceInfo
 import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -18,6 +20,7 @@ class ObserverService : AccessibilityService() {
     companion object { @Volatile var instance: ObserverService? = null }
     val handler = Handler(Looper.getMainLooper())
     var server: CompanionServer? = null
+    private var advertisement: NsdManager.RegistrationListener? = null
     private var revision = 0L
     private var signature = ""
     private var latest = JSONObject()
@@ -26,8 +29,32 @@ class ObserverService : AccessibilityService() {
     private var lastShot = 0L
     private val extract = Runnable { observe(false) }
     override fun onServiceConnected() { instance = this; startEndpoint() }
-    fun startEndpoint() { if (server != null) return; runCatching { server = CompanionServer(this).also { it.start() } } }
-    fun stopEndpoint() { server?.shutdown(); server = null; handler.removeCallbacks(extract) }
+    fun startEndpoint() {
+        if (server != null) return
+        runCatching {
+            server = CompanionServer(this).also { it.start() }
+            val nsd = getSystemService(NsdManager::class.java)
+            val info = NsdServiceInfo().apply {
+                serviceName = "SkyDiveTV Companion"
+                serviceType = "_skydivetv._tcp"
+                port = 6470
+                setAttribute("fp", server!!.fingerprint)
+            }
+            val listener = object : NsdManager.RegistrationListener {
+                override fun onServiceRegistered(serviceInfo: NsdServiceInfo) {}
+                override fun onRegistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) { android.util.Log.e("SkyDiveCompanion", "mDNS registration failed: $errorCode") }
+                override fun onServiceUnregistered(serviceInfo: NsdServiceInfo) {}
+                override fun onUnregistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {}
+            }
+            nsd.registerService(info, NsdManager.PROTOCOL_DNS_SD, listener)
+            advertisement = listener
+        }.onFailure { android.util.Log.e("SkyDiveCompanion", "Endpoint startup failed", it) }
+    }
+    fun stopEndpoint() {
+        advertisement?.let { listener -> runCatching { getSystemService(NsdManager::class.java).unregisterService(listener) } }
+        advertisement = null
+        server?.shutdown(); server = null; handler.removeCallbacks(extract)
+    }
     fun forgetPhone() { stopEndpoint(); getSharedPreferences("companion",0).edit().clear().apply(); startEndpoint() }
     override fun onDestroy() { stopEndpoint(); instance = null; super.onDestroy() }
     override fun onInterrupt() { server?.active = false }

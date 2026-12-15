@@ -15,8 +15,9 @@ import javax.net.ssl.SSLContext
 
 class CompanionServer(private val service: ObserverService) : WebSocketServer(InetSocketAddress(6470)) {
     val fingerprint: String
-    val code = (SecureRandom().nextInt(900000) + 100000).toString()
-    private val expiry = SystemClock.elapsedRealtime() + 300000
+    @Volatile var code = ""
+        private set
+    private var expiry = 0L
     private val prefs = service.getSharedPreferences("companion", 0)
     private var phone: WebSocket? = null
     @Volatile var status = "Starting"
@@ -24,6 +25,7 @@ class CompanionServer(private val service: ObserverService) : WebSocketServer(In
     val authorised get() = phone?.isOpen == true
     private var failures = 0
     init {
+        newCode()
         CertManager.generateIfNeeded()
         fingerprint = CertManager.fingerprint(CertManager.certificate())
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -33,12 +35,17 @@ class CompanionServer(private val service: ObserverService) : WebSocketServer(In
         connectionLostTimeout = 20
         isReuseAddr = true
     }
+    @Synchronized fun newCode() {
+        code = (SecureRandom().nextInt(900000) + 100000).toString()
+        expiry = SystemClock.elapsedRealtime() + 300000
+        failures = 0
+    }
     override fun onStart() { status = "Waiting for phone on port 6470" }
     override fun onOpen(conn: WebSocket, handshake: ClientHandshake) {
         // Only local unicast peers; never a public listener intended for port forwarding.
         if (!conn.remoteSocketAddress.address.isSiteLocalAddress && !conn.remoteSocketAddress.address.isLinkLocalAddress) { conn.close(1008, "Local network only"); return }
         conn.send(JSONObject().put("type", "hello").put("accessibility", true).toString())
-        service.handler.postDelayed({ if (conn != phone) conn.close(1008, "Authorization timeout") }, 15000)
+        service.handler.postDelayed({ if (conn != phone) conn.close(1008, "Authorization timeout") }, 120000)
     }
     override fun onMessage(conn: WebSocket, message: String) {
         if (message.length > 32768) { conn.close(1009, "Request too large"); return }

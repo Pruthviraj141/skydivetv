@@ -58,6 +58,7 @@ class AgentController(val companion: CompanionClient, private val remote: TvCont
                     goals=listOf(groq.interpret(input,"app=$app labels=$labels"))
                 }
                 check(goals.none { it.intent=="UNKNOWN" }) { "Instruction unclear; edit it or enable Groq fallback" }
+                if(goals.any { it.intent in listOf("STOP","CANCEL") }) { stop(); return@launch }
                 lastInstruction=input
                 withTimeout(120000) { goals.forEach { goal -> currentCoroutineContext().ensureActive(); check(session==generation); currentGoal.value=goal.toString(); runGoal(goal) } }
                 if(!uncertain) lastSuccess=input; state.value=if(uncertain) "RESULT_UNKNOWN" else "COMPLETED"; note(if(uncertain) "Actions delivered; outcome not fully verified" else "Goal verified")
@@ -71,17 +72,22 @@ class AgentController(val companion: CompanionClient, private val remote: TvCont
         if(goal.intent in listOf("STOP","CANCEL")) { stop(); return }
         check(remote.ready) { "TV remote disconnected" }
         when(goal.intent) {
-            "GO_HOME" -> key("HOME")
-            "GO_BACK" -> key("BACK")
+            "GO_HOME" -> if(companion.authorised.value) key("HOME") else directKey(3,"Home")
+            "GO_BACK" -> if(companion.authorised.value) key("BACK") else directKey(4,"Back")
             "VOLUME_UP" -> repeat(goal.count) { directKey(24,"Volume up") }
             "VOLUME_DOWN" -> repeat(goal.count) { directKey(25,"Volume down") }
             "MUTE" -> directKey(91,"Mute")
             "PLAY" -> directKey(126,"Play")
             "PAUSE" -> directKey(127,"Pause")
             "PLAY_PAUSE" -> directKey(85,"Play/pause")
-            "MOVE_FOCUS","SCROLL" -> repeat(goal.count) { key(goal.direction) }
+            "MOVE_FOCUS","SCROLL" -> repeat(goal.count) {
+                if(companion.authorised.value) key(goal.direction)
+                else directKey(when(goal.direction) { "UP"->19; "DOWN"->20; "LEFT"->21; "RIGHT"->22; else->error("Unsupported direction") },goal.direction)
+            }
             "OPEN_APP" -> open(goal.app)
-            "SELECT_ITEM" -> if(goal.ordinal>0) ordinal(goal.ordinal) else if(goal.target in listOf("that","it","highlighted item")) key("OK") else resolveSelection(goal)
+            "SELECT_ITEM" -> if(goal.ordinal>0) ordinal(goal.ordinal) else if(goal.target in listOf("that","it","highlighted item")) {
+                if(companion.authorised.value) key("OK") else directKey(23,"OK")
+            } else resolveSelection(goal)
             "TYPE_TEXT" -> type(goal.target)
             "READ_SCREEN" -> read()
             "SEARCH","PLAY_CONTENT" -> workflow(goal)

@@ -22,10 +22,11 @@ class VoiceController(private val context:Context, private val submit:(String)->
     val sessionId get()=generation
     private val handler=android.os.Handler(android.os.Looper.getMainLooper())
     private fun bound(id:Int) { handler.postDelayed({ if(id==generation && state.value in listOf("LISTENING","TRANSCRIBING")) { cancel(); error.value="20-second speech limit reached; retry a shorter instruction" } },20000) }
-    fun start(language:String="Automatic") {
+    fun start(language:String="Automatic", preferOnDevice:Boolean=true) {
         cancel(); val id=++generation; transcript.value=""; error.value=""
         if(!SpeechRecognizer.isRecognitionAvailable(context)) { state.value="FAILED"; error.value="No Android speech recognition service installed"; return }
-        recognizer=if(android.os.Build.VERSION.SDK_INT>=31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) SpeechRecognizer.createOnDeviceSpeechRecognizer(context) else SpeechRecognizer.createSpeechRecognizer(context)
+        val onDevice=preferOnDevice && android.os.Build.VERSION.SDK_INT>=31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
+        recognizer=if(onDevice) SpeechRecognizer.createOnDeviceSpeechRecognizer(context) else SpeechRecognizer.createSpeechRecognizer(context)
         recognizer?.setRecognitionListener(object:RecognitionListener {
             private fun valid()=id==generation
             override fun onReadyForSpeech(params:Bundle?) { if(valid()) state.value="LISTENING" }
@@ -33,7 +34,19 @@ class VoiceController(private val context:Context, private val submit:(String)->
             override fun onRmsChanged(rmsdB:Float) {}
             override fun onBufferReceived(buffer:ByteArray?) {}
             override fun onEndOfSpeech() { if(valid()) state.value="TRANSCRIBING" }
-            override fun onError(code:Int) { if(valid()) { generation++; state.value="FAILED"; error.value="Speech recognition error $code. Retry or use Groq mode."; cleanup() } }
+            override fun onError(code:Int) { if(valid()) {
+                if(onDevice && code in listOf(12,13)) { start(language,false); return }
+                generation++; state.value="FAILED"
+                error.value=when(code) {
+                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone permission denied. Allow it in Android app settings."
+                    SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT, SpeechRecognizer.ERROR_SERVER -> "Speech service unavailable. Check internet or retry with Groq audio."
+                    SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "No clear speech heard. Retry or edit the command."
+                    SpeechRecognizer.ERROR_AUDIO -> "Microphone busy or unavailable. Close other recording apps and retry."
+                    12,13 -> "This speech language is unavailable. Select another language or use Groq audio."
+                    else -> "Speech recognition error $code. Retry or use Groq audio."
+                }
+                cleanup()
+            } }
             override fun onResults(results:Bundle?) {
                 if(!valid()) return
                 val text=results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
@@ -51,7 +64,7 @@ class VoiceController(private val context:Context, private val submit:(String)->
             intent.putStringArrayListExtra(RecognizerIntent.EXTRA_LANGUAGE_DETECTION_ALLOWED_LANGUAGES,arrayListOf("en-IN","hi-IN","mr-IN"))
             intent.putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_SWITCH,RecognizerIntent.LANGUAGE_SWITCH_BALANCED)
         }
-        started=SystemClock.elapsedRealtime(); state.value="LISTENING"; bound(id); runCatching { recognizer?.startListening(intent) }.onFailure { cancel(); error.value=it.message.orEmpty() }
+        started=SystemClock.elapsedRealtime(); state.value="LISTENING"; bound(id); runCatching { recognizer?.startListening(intent) }.onFailure { cancel(); state.value="FAILED"; error.value=it.message ?: "Speech service could not start" }
     }
     fun startGroq() {
         cancel(); transcript.value=""; error.value=""
