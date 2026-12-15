@@ -23,7 +23,8 @@ class AgentController(val companion: CompanionClient, private val remote: TvCont
     val log=MutableStateFlow<List<String>>(emptyList())
     val ocr=MutableStateFlow("")
     private var ocrRevision = -1L
-    init { scope.launch { companion.screen.collect { if(it?.optLong("revision") != ocrRevision) ocr.value="" } } }
+    private var latestImage:JSONObject?=null
+    init { scope.launch { companion.screen.collect { if(it?.optLong("revision") != ocrRevision) { ocr.value=""; latestImage=null } } } }
     private var task: Job?=null
     private var actions=0
     private var generation=0L
@@ -36,7 +37,7 @@ class AgentController(val companion: CompanionClient, private val remote: TvCont
     var onInterrupt: (() -> Unit)? = null
     private val recognizer=TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
     private fun note(text: String) { activity.value=text; log.value=(log.value+text).takeLast(12) }
-    fun stop() { generation++; onInterrupt?.invoke(); task?.cancel(); state.value="CANCELLED"; note("Stopped"); scope.launch { runCatching { companion.request("STOP") } } }
+    fun stop() { latestImage=null; generation++; onInterrupt?.invoke(); task?.cancel(); state.value="CANCELLED"; note("Stopped"); scope.launch { runCatching { companion.request("STOP") } } }
     fun close() { stop(); recognizer.close(); companion.close() }
     fun execute(instruction: String) {
         val previous=task
@@ -295,7 +296,8 @@ class AgentController(val companion: CompanionClient, private val remote: TvCont
         if(candidates.count { label(it).isNotBlank() }<3) {
             runCatching { read() }.onFailure { if(it is CancellationException) throw it }
             if(groq.cloudVision && visionCalls<3 && nodes(screen).none { it.optBoolean("password") || it.optBoolean("editable") } && !sensitive(nodes(screen).joinToString(" ") { label(it) }) && screen.optString("packageName").isNotBlank()) {
-                val image=companion.request("SCREENSHOT")
+                check(!groq.visionModel.startsWith("openai/gpt-oss")) { "Configured vision model is text-only" }
+                val image=latestImage?.takeIf { it.optLong("revision")==screen.optLong("revision") } ?: companion.request("SCREENSHOT")
                 check(!image.has("error")) { image.optString("error") }
                 check(image.getLong("revision")==screen.optLong("revision")) { "Visual observation stale" }
                 jpeg=image.getString("jpeg"); visionCalls++
@@ -329,6 +331,7 @@ class AgentController(val companion: CompanionClient, private val remote: TvCont
         if(text.isNotEmpty() && s.optString("focusedNodeId").isNotBlank()) { note(text.joinToString(" · ").take(1000)); return }
         val image=companion.request("SCREENSHOT")
         check(!image.has("error")) { image.optString("error") }
+        latestImage=image
         val rev=image.getLong("revision")
         val bytes=Base64.decode(image.getString("jpeg"),Base64.NO_WRAP)
         val bitmap=BitmapFactory.decodeByteArray(bytes,0,bytes.size) ?: error("Invalid screenshot")
