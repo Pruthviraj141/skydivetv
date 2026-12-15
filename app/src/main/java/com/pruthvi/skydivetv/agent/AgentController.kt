@@ -50,7 +50,7 @@ class AgentController(val companion: CompanionClient, private val remote: TvCont
                 check(goals.none { it.intent=="UNKNOWN" }) { "Instruction unclear; edit it or enable Groq fallback" }
                 lastInstruction=input
                 withTimeout(60000) { goals.forEach { goal -> currentCoroutineContext().ensureActive(); runGoal(goal) } }
-                lastSuccess=input; state.value="COMPLETED"; note("Task completed")
+                lastSuccess=input; state.value="COMPLETED"; note("Instruction processed; see action result above")
             } catch(e: CancellationException) { state.value="CANCELLED"; note("Stopped") }
             catch(e: Exception) { state.value="FAILED"; note(e.message ?: "Task failed") }
             finally { android.util.Log.d("SkyDiveAgent","task ${android.os.SystemClock.elapsedRealtime()-started}ms") }

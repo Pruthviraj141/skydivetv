@@ -3,7 +3,7 @@ package com.pruthvi.skydivetv.agent
 import java.text.Normalizer
 
 data class AgentGoal(val intent:String,val target:String="",val direction:String="",val count:Int=1,val app:String="",val query:String="",val ordinal:Int=0) {
-    init { require(intent in allowed && count in 1..9 && ordinal in 0..9 && listOf(target,app,query).all { it.length<=200 }) }
+    init { require(intent in allowed && direction in setOf("","UP","DOWN","LEFT","RIGHT") && count in 1..9 && ordinal in 0..9 && listOf(target,app,query).all { it.length<=200 }) }
     companion object { val allowed=setOf("OPEN_APP","SEARCH","PLAY_CONTENT","SELECT_ITEM","MOVE_FOCUS","SCROLL","GO_BACK","GO_HOME","TYPE_TEXT","PLAY","PAUSE","PLAY_PAUSE","NEXT_ITEM","PREVIOUS_ITEM","VOLUME_UP","VOLUME_DOWN","MUTE","READ_SCREEN","STOP","CANCEL","CORRECT_TASK","UNKNOWN") }
 }
 object IntentParser {

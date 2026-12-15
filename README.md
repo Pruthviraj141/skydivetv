@@ -25,3 +25,9 @@ Limitations: this is a deterministic agent foundation, not a general language pl
 Dependencies: Java-WebSocket 1.5.7 is MIT licensed (`LICENSE-Java-WebSocket`); bundled ML Kit Text Recognition is used under Google's [ML Kit terms](https://developers.google.com/ml-kit/terms). No Firebase project or backend is required. Companion certificate generation is adapted from the MIT licensed AltRemote code already attributed above.
 
 If Android refuses an APK update because its debug signing certificate differs from your previous Actions build, uninstall that app before installing this APK. Uninstalling the phone app removes its saved remote and companion credentials, so pair again.
+
+## Agent Stage 2 voice
+
+The phone Agent panel has a microphone button. Grant microphone permission, tap Speak, speak, then tap Finish speech if needed. Android recognition shows partial text; its final text enters the same instruction path as the editable text field. Choose Automatic, English (India), Hindi (India), or Marathi (India) in Voice and Groq settings. Available languages and partial results depend on the installed Android recognition service. Native recognition is the default.
+
+For optional Groq, enter your API key on the phone in Voice and Groq settings and save it. Enable Groq for unclear instructions; clear local commands do not call it. Select Groq recognition mode only when you want to upload a short microphone recording for Whisper transcription. Tap Speak then Finish speech. Groq receives audio only in that selected mode. Recordings are temporary and deleted after transcription or cancellation. The key is encrypted with Android Keystore and stays on the phone. Groq intent model defaults to `openai/gpt-oss-20b`. This stage handles simple and observable commands; content playback requests that need deeper navigation report that Stage 3 is required. Physical voice and TV execution remain unverified until you test them.

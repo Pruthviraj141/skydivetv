@@ -8,6 +8,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -50,6 +51,7 @@ class GroqClient(context:Context) {
         val messages=org.json.JSONArray().put(JSONObject().put("role","system").put("content",system)).put(JSONObject().put("role","user").put("content","Screen: ${context.take(300)}\nInstruction: ${text.take(500)}"))
         val request=JSONObject().put("model",model).put("messages",messages).put("temperature",0).put("max_completion_tokens",160).put("response_format",JSONObject().put("type","json_schema").put("json_schema",JSONObject().put("name","tv_goal").put("strict",true).put("schema",schema)))
         val connection=(URL("https://api.groq.com/openai/v1/chat/completions").openConnection() as HttpURLConnection)
+        currentCoroutineContext().job.invokeOnCompletion { connection.disconnect() }
         try {
             connection.requestMethod="POST"; connection.connectTimeout=6000; connection.readTimeout=12000; connection.doOutput=true
             connection.setRequestProperty("Authorization","Bearer ${secret()}"); connection.setRequestProperty("Content-Type","application/json")
@@ -64,6 +66,8 @@ class GroqClient(context:Context) {
         check(hasKey()) { "Groq key missing" }
         val boundary="SkyDive${System.nanoTime()}"
         val connection=URL("https://api.groq.com/openai/v1/audio/transcriptions").openConnection() as HttpURLConnection
+        currentCoroutineContext().job.invokeOnCompletion { connection.disconnect() }
+        currentCoroutineContext().job.invokeOnCompletion { connection.disconnect() }
         try {
             connection.requestMethod="POST"; connection.connectTimeout=6000; connection.readTimeout=20000; connection.doOutput=true
             connection.setRequestProperty("Authorization","Bearer ${secret()}")
