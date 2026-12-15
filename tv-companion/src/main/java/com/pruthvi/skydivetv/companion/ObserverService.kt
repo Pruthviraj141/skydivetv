@@ -128,28 +128,16 @@ class ObserverService : AccessibilityService() {
         } catch(e: Exception) { result("failed", e.message ?: "Action failed") }
     }
     private fun screenshot(id: String) {
+        if (android.os.Build.VERSION.SDK_INT < 30) {
+            server?.send(JSONObject().put("type","screenshot").put("id",id).put("error","Screenshot unsupported: Android 11 / API 30 required; accessibility observation remains available"))
+            return
+        }
         val now=SystemClock.elapsedRealtime()
         if (now-lastShot < 1000) { server?.send(JSONObject().put("type","screenshot").put("id",id).put("error","Capture throttled")); return }
         lastShot=now
         observe(true)
         val rev=revision; val gen=generation
-        takeScreenshot(Display.DEFAULT_DISPLAY,mainExecutor,object : TakeScreenshotCallback {
-            override fun onSuccess(result: ScreenshotResult) {
-                val buffer=result.hardwareBuffer
-                try {
-                    val hw=Bitmap.wrapHardwareBuffer(buffer,result.colorSpace) ?: error("No bitmap")
-                    val copy=hw.copy(Bitmap.Config.ARGB_8888,false); hw.recycle()
-                    val scale=960f/maxOf(copy.width,copy.height)
-                    val small=Bitmap.createScaledBitmap(copy,(copy.width*scale.coerceAtMost(1f)).toInt().coerceAtLeast(1),(copy.height*scale.coerceAtMost(1f)).toInt().coerceAtLeast(1),true)
-                    val bytes=ByteArrayOutputStream(); small.compress(Bitmap.CompressFormat.JPEG,70,bytes)
-                    val width=small.width; val height=small.height
-                    if (small !== copy) small.recycle(); copy.recycle()
-                    if (gen != generation) error("Screen changed during capture")
-                    server?.send(JSONObject().put("type","screenshot").put("id",id).put("revision",rev).put("width",width).put("height",height).put("jpeg",Base64.encodeToString(bytes.toByteArray(),Base64.NO_WRAP)))
-                } catch(e: Exception) { server?.send(JSONObject().put("type","screenshot").put("id",id).put("error",e.message)) }
-                finally { buffer.close() }
-            }
-            override fun onFailure(code: Int) { server?.send(JSONObject().put("type","screenshot").put("id",id).put("error","Screenshot unavailable/protected (Android error $code)")) }
-        })
+        ScreenshotApi30.capture(this,id,rev,{ gen == generation }) { server?.send(it) }
+
     }
 }

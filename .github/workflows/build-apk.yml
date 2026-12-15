@@ -3,13 +3,34 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      build_mobile:
+        description: Also build the mobile application
+        type: boolean
+        default: false
 permissions:
   contents: read
+  actions: read
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Select affected application
+        id: scope
+        shell: python
+        run: |
+          import json, os, subprocess
+          event=json.load(open(os.environ['GITHUB_EVENT_PATH']))
+          if os.environ['GITHUB_EVENT_NAME']=='workflow_dispatch':
+              mobile=str(event.get('inputs',{}).get('build_mobile','false')).lower()=='true'
+          else:
+              before=event.get('before','')
+              files=subprocess.check_output(['git','diff','--name-only',before,os.environ['GITHUB_SHA']],text=True).splitlines() if before.strip('0') else ['app/']
+              mobile=any(p.startswith(('app/','gradle/')) or p in ('build.gradle.kts','settings.gradle.kts','gradle.properties','gradlew') for p in files)
+          with open(os.environ['GITHUB_OUTPUT'],'a') as f: f.write('mobile='+str(mobile).lower()+'\n')
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -18,8 +39,21 @@ jobs:
         with:
           packages: platform-tools platforms;android-35 build-tools;35.0.0
       - uses: gradle/actions/setup-gradle@v4
-      - run: chmod +x gradlew && ./gradlew :app:testDebugUnitTest assembleDebug
+      - name: Inspect previous companion APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 49566028913 --name SkyDiveTV-Companion-debug --dir /tmp/previous-companion
+          python3 tools/validate_companion_apk.py /tmp/previous-companion/tv-companion-debug.apk 30 apk-validation/previous
+      - name: Build companion and check Android API compatibility
+        run: ./gradlew :tv-companion:assembleDebug :tv-companion:lintDebug
+      - name: Validate companion APK before upload
+        run: python3 tools/validate_companion_apk.py tv-companion/build/outputs/apk/debug/tv-companion-debug.apk 26 apk-validation/current
+      - name: Build mobile when affected or requested
+        if: steps.scope.outputs.mobile == 'true'
+        run: ./gradlew :app:testDebugUnitTest :app:assembleDebug
       - uses: actions/upload-artifact@v4
+        if: steps.scope.outputs.mobile == 'true'
         with:
           name: SkyDiveTV-debug
           path: app/build/outputs/apk/debug/app-debug.apk
@@ -27,3 +61,11 @@ jobs:
         with:
           name: SkyDiveTV-Companion-debug
           path: tv-companion/build/outputs/apk/debug/tv-companion-debug.apk
+      - name: Upload APK validation evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: SkyDiveTV-Companion-validation
+          path: |
+            apk-validation/
+            tv-companion/build/reports/lint-results-debug.*
