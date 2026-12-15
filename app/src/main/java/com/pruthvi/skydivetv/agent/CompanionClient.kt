@@ -73,7 +73,7 @@ class CompanionClient(context: Context, private val scope: CoroutineScope) {
                     override fun onSetSSLParameters(parameters: javax.net.ssl.SSLParameters) { parameters.endpointIdentificationAlgorithm="" }
                     override fun onOpen(handshake: ServerHandshake) { send(JSONObject().put("type","auth").put("token",token()).put("code",code).toString()) }
                     override fun onMessage(text: String) {
-                        if (socket !== this) return
+                        if (this@CompanionClient.socket !== this) return
                         if (text.length>2500000) { close(); return }
                         runCatching {
                             val m=JSONObject(text)
@@ -87,11 +87,11 @@ class CompanionClient(context: Context, private val scope: CoroutineScope) {
                     }
                     override fun onClose(code: Int, reason: String, remote: Boolean) {
                         ended.complete(Unit)
-                        if (socket !== this) return
+                        if (this@CompanionClient.socket !== this) return
                         authorised.value=false; screen.value=null; status.value="Companion disconnected: $reason"
                         pending.values.forEach { it.completeExceptionally(IllegalStateException(status.value)) }; pending.clear(); ended.complete(Unit)
                     }
-                    override fun onError(error: Exception) { if (socket !== this) { ended.complete(Unit); return }; status.value="Companion error: ${error.message}"; ended.complete(Unit) }
+                    override fun onError(error: Exception) { if (this@CompanionClient.socket !== this) { ended.complete(Unit); return }; status.value="Companion error: ${error.message}"; ended.complete(Unit) }
                 }
                 socket=client; client.setSocketFactory(tls.socketFactory); client.connectionLostTimeout=20
                 try { client.connect(); withTimeout(20000) { while(!authorised.value && !ended.isCompleted) delay(50) }; ended.await() }

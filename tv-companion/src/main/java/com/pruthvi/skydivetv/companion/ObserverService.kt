@@ -105,6 +105,7 @@ class ObserverService : AccessibilityService() {
                     startActivity(launch.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)); result("accepted")
                 }
                 else -> {
+                    observe(false)
                     if (msg.getLong("revision") != revision || capturedGeneration != generation) { result("failed","Stale screen; observe again"); return }
                     val root=rootInActiveWindow ?: throw IllegalStateException("No accessible window")
                     var accepted=false
