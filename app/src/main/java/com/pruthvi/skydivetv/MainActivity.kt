@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.pruthvi.skydivetv.protocol.*
+import com.pruthvi.skydivetv.agent.*
 import kotlinx.coroutines.*
 
 class MainActivity : ComponentActivity() {
@@ -46,6 +47,8 @@ class TvController(private val context: Context) : TvDiscovery.Listener, RemoteS
     private var retryJob: Job? = null
     private var selected: TvDiscovery.FoundTv? = null
     private var manual = false
+    val agent = AgentController(CompanionClient(context, scope), this, scope)
+    val tvHost get() = selected?.host.orEmpty()
     val devices = mutableStateMapOf<String, TvDiscovery.FoundTv>()
     var state by mutableStateOf("Discovering TVs")
         private set
@@ -69,6 +72,7 @@ class TvController(private val context: Context) : TvDiscovery.Listener, RemoteS
         discovery.start()
     }
     fun stop() {
+        agent.close()
         retryJob?.cancel(); connectionJob?.cancel(); pairing.cancel(); session?.close()
         discovery.stop(); runCatching { connectivity.unregisterNetworkCallback(networkCallback) }
         multicastLock?.release(); scope.cancel()
@@ -148,13 +152,22 @@ class TvController(private val context: Context) : TvDiscovery.Listener, RemoteS
             }
         }
     }
-    fun sendKey(code: Int) { val s = session ?: return; scope.launch(Dispatchers.IO) {
+    fun sendKey(code: Int) { agent.stop(); agentSendKey(code) }
+    suspend fun executeAgentKey(code: Int) { withContext(Dispatchers.IO) {
+        ensureActive(); val s = session ?: error("Remote disconnected")
+        s.sendKey(code, RemoteSession.Direction.SHORT)
+    } }
+    suspend fun executeAgentText(text: String) { withContext(Dispatchers.IO) {
+        ensureActive(); val s = session ?: error("Remote disconnected"); s.sendText(text)
+    } }
+    fun agentSendKey(code: Int) { val s = session ?: return; scope.launch(Dispatchers.IO) {
         runCatching { s.sendKey(code, RemoteSession.Direction.SHORT) }.onFailure { s.fail("SEND_FAILED", it.message ?: "Send failed") }
     } }
-    fun sendText(text: String) { val s = session ?: return; scope.launch(Dispatchers.IO) {
+    fun sendText(text: String) { agent.stop(); agentSendText(text) }
+    fun agentSendText(text: String) { val s = session ?: return; scope.launch(Dispatchers.IO) {
         runCatching { s.sendText(text) }.onFailure { scope.launch { detail = it.message ?: "Text failed" } }
     } }
-    fun openApp(link: String) { val s = session ?: return; scope.launch(Dispatchers.IO) {
+    fun openApp(link: String) { agent.stop(); val s = session ?: return; scope.launch(Dispatchers.IO) {
         runCatching { s.launchApp(link) }.onFailure { scope.launch { detail = it.message ?: "App launch failed" } }
     } }
     override fun onReady(session: RemoteSession) { scope.launch {
@@ -216,7 +229,7 @@ private fun RemoteScreen(remote: TvController) {
                 OutlinedTextField(value = text, onValueChange = { text = it }, label = { Text("TV keyboard") }, modifier = Modifier.weight(1f), singleLine = true)
                 Button(onClick = { remote.sendText(text); text = "" }, enabled = enabled && remote.imeAvailable && text.isNotEmpty()) { Text("Send") }
             }
-            Text("Microphone · coming in Part 2", color = Color.Gray)
+            AgentPanel(remote)
         }
     }
 }

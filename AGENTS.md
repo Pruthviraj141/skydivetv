@@ -1,2 +1,8 @@
 # SkyDiveTV project rules
 Personal-use project; prioritize working features and speed over polish. Minimize development time, tokens, code complexity, tests, and explanations; test critical behavior. Use native Kotlin and Jetpack Compose. Check licenses before reusing open-source code. Avoid unnecessary architecture, modules, abstractions, and dependencies. No database, Docker, Redis, AWS, or dedicated backend. Keep heavy processing on the phone. Use Groq only if an external AI API is needed. Use `.venv` for Python utilities. Build APKs in GitHub Actions, not on the laptop. This repository is public: never commit secrets or pairing credentials.
+
+## Agent roadmap
+Stage 1: TV accessibility observer, authenticated local companion transport, phone OCR, deterministic observe/act/verify and interruption.
+Stage 2: phone voice recognition and multilingual intent integration.
+Stage 3: adaptive planning, recovery and optional Groq reasoning.
+Preserve working discovery, remote pairing, TLS command lifecycle and observable READY state. Add only one TV companion app module. No LLM calls or training in Stage 1. TV does bounded event-driven extraction and occasional screenshots; phone does decision logic and OCR. Never bypass accessibility consent or protected screens. Companion authorization is separate from Remote v2 pairing; authenticate all control requests and pin its identity. No continuous video, blind navigation or background autonomous tasks. Manual commands cancel the agent. Build both APKs only on GitHub-hosted Actions; do not install SDK/Java/Gradle locally. Validate critical serialization, stale targets, cancellation, authentication and compilation only. Hardware behavior remains unverified until user tests it.

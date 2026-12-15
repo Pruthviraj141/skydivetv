@@ -1,0 +1,152 @@
+package com.pruthvi.skydivetv.companion
+
+import android.accessibilityservice.AccessibilityService
+import android.graphics.Bitmap
+import android.graphics.Rect
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.Display
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import org.json.JSONArray
+import org.json.JSONObject
+import android.util.Base64
+import java.io.ByteArrayOutputStream
+
+class ObserverService : AccessibilityService() {
+    companion object { @Volatile var instance: ObserverService? = null }
+    val handler = Handler(Looper.getMainLooper())
+    var server: CompanionServer? = null
+    private var revision = 0L
+    private var signature = ""
+    private var latest = JSONObject()
+    private var generation = 0L
+    private var capturedGeneration = -1L
+    private var lastShot = 0L
+    private val extract = Runnable { observe(false) }
+    override fun onServiceConnected() { instance = this; startEndpoint() }
+    fun startEndpoint() { if (server != null) return; runCatching { server = CompanionServer(this).also { it.start() } } }
+    fun stopEndpoint() { server?.shutdown(); server = null; handler.removeCallbacks(extract) }
+    fun forgetPhone() { stopEndpoint(); getSharedPreferences("companion",0).edit().clear().apply(); startEndpoint() }
+    override fun onDestroy() { stopEndpoint(); instance = null; super.onDestroy() }
+    override fun onInterrupt() { server?.active = false }
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        generation++
+        if (server?.authorised != true) return
+        handler.removeCallbacks(extract)
+        handler.postDelayed(extract, if (server?.active == true) 80 else 350)
+    }
+    private fun walk(node: AccessibilityNodeInfo, path: String, depth: Int, budget: IntArray, visit: (AccessibilityNodeInfo, String, String?) -> Unit) {
+        if (depth > 18 || budget[0]++ >= 240) return
+        visit(node, path, path.substringBeforeLast('.', "").takeIf { it.isNotEmpty() })
+        for (i in 0 until node.childCount.coerceAtMost(60)) {
+            val child = node.getChild(i) ?: continue
+            try { walk(child, "$path.$i", depth+1, budget, visit) } finally { child.recycle() }
+        }
+    }
+    fun observe(force: Boolean) {
+        if (server?.authorised != true) return
+        val start = SystemClock.elapsedRealtime()
+        val root = rootInActiveWindow
+        val nodes = JSONArray()
+        var focused: String? = null
+        val dm = resources.displayMetrics
+        val state = JSONObject().put("packageName", root?.packageName?.toString()).put("screenWidth",dm.widthPixels).put("screenHeight",dm.heightPixels)
+        val windowInfo = JSONArray()
+        windows.take(8).forEach { w -> val b = Rect(); w.getBoundsInScreen(b); windowInfo.put(JSONObject().put("id",w.id).put("type",w.type).put("active",w.isActive).put("focused",w.isFocused).put("bounds",JSONArray(listOf(b.left,b.top,b.right,b.bottom)))) }
+        state.put("windows",windowInfo)
+        root?.let { try { walk(it,"n",0,intArrayOf(0)) { n,id,parent ->
+            if (n.isVisibleToUser) {
+                val b=Rect(); n.getBoundsInScreen(b)
+                val sensitive = n.isPassword || n.isEditable
+                val text = if (sensitive) "" else n.text?.toString()?.take(180).orEmpty()
+                if (text.isNotBlank() || !n.contentDescription.isNullOrBlank() || n.isFocusable || n.isClickable || n.isScrollable || n.isEditable) {
+                    if (n.isFocused) focused=id
+                    nodes.put(JSONObject().put("id",id).put("parentId",parent).put("text",text)
+                        .put("description",if (sensitive) "" else n.contentDescription?.toString()?.take(180).orEmpty())
+                        .put("resourceId",n.viewIdResourceName).put("className",n.className?.toString())
+                        .put("bounds",JSONArray(listOf(b.left,b.top,b.right,b.bottom))).put("focused",n.isFocused)
+                        .put("accessibilityFocused",n.isAccessibilityFocused).put("selected",n.isSelected).put("clickable",n.isClickable)
+                        .put("scrollable",n.isScrollable).put("editable",n.isEditable).put("enabled",n.isEnabled)
+                        .put("actions",JSONArray(n.actionList.map { a -> a.id })))
+                }
+            }
+        } } finally { it.recycle() } }
+        state.put("focusedNodeId",focused).put("nodes",nodes).put("accessibility",true)
+        val next = state.toString()
+        if (next != signature) { revision++; signature=next }
+        capturedGeneration=generation
+        state.put("revision",revision).put("timestamp",System.currentTimeMillis()).put("type","screen")
+        latest=state
+        if (force || next != lastSent) { lastSent=next; server?.send(state) }
+        android.util.Log.d("SkyDiveCompanion","observe ${SystemClock.elapsedRealtime()-start}ms revision=$revision")
+    }
+    private var lastSent = ""
+    fun request(msg: JSONObject) {
+        val id=msg.optString("id")
+        fun result(status: String, error: String = "") { server?.send(JSONObject().put("type","result").put("id",id).put("status",status).put("error",error).put("revision",revision)) }
+        try {
+            when(msg.optString("action")) {
+                "STOP" -> { server?.active=false; result("accepted") }
+                "OBSERVE" -> { server?.active=msg.optBoolean("active",false); observe(true); result("accepted") }
+                "SCREENSHOT" -> screenshot(id)
+                "APPS" -> {
+                    val intent=android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_LEANBACK_LAUNCHER)
+                    val apps=JSONArray()
+                    packageManager.queryIntentActivities(intent,0).take(80).forEach { apps.put(JSONObject().put("name",it.loadLabel(packageManager)).put("packageName",it.activityInfo.packageName)) }
+                    server?.send(JSONObject().put("type","apps").put("id",id).put("apps",apps))
+                }
+                "OPEN_APP" -> {
+                    val pkg=msg.getString("packageName")
+                    val launch=packageManager.getLeanbackLaunchIntentForPackage(pkg) ?: throw IllegalStateException("No installed TV launch intent")
+                    startActivity(launch.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)); result("accepted")
+                }
+                else -> {
+                    if (msg.getLong("revision") != revision || capturedGeneration != generation) { result("failed","Stale screen; observe again"); return }
+                    val root=rootInActiveWindow ?: throw IllegalStateException("No accessible window")
+                    var accepted=false
+                    try { walk(root,"n",0,intArrayOf(0)) { n,path,_ ->
+                        if (path==msg.optString("nodeId") && n.isVisibleToUser && n.isEnabled && !n.isPassword) {
+                            val action=when(msg.optString("action")) {
+                                "CLICK_NODE" -> AccessibilityNodeInfo.ACTION_CLICK
+                                "FOCUS_NODE" -> AccessibilityNodeInfo.ACTION_FOCUS
+                                "SCROLL_FORWARD" -> AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+                                "SCROLL_BACKWARD" -> AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+                                "TYPE_TEXT" -> AccessibilityNodeInfo.ACTION_SET_TEXT
+                                else -> 0
+                            }
+                            if (n.actionList.any { it.id==action }) accepted=n.performAction(action,android.os.Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,msg.optString("text")) })
+                        }
+                    } } finally { root.recycle() }
+                    result(if (accepted) "accepted" else "failed",if (accepted) "" else "Node action unsupported or target unavailable")
+                }
+            }
+        } catch(e: Exception) { result("failed", e.message ?: "Action failed") }
+    }
+    private fun screenshot(id: String) {
+        val now=SystemClock.elapsedRealtime()
+        if (now-lastShot < 1000) { server?.send(JSONObject().put("type","screenshot").put("id",id).put("error","Capture throttled")); return }
+        lastShot=now
+        observe(true)
+        val rev=revision; val gen=generation
+        takeScreenshot(Display.DEFAULT_DISPLAY,mainExecutor,object : TakeScreenshotCallback {
+            override fun onSuccess(result: ScreenshotResult) {
+                val buffer=result.hardwareBuffer
+                try {
+                    val hw=Bitmap.wrapHardwareBuffer(buffer,result.colorSpace) ?: error("No bitmap")
+                    val copy=hw.copy(Bitmap.Config.ARGB_8888,false); hw.recycle()
+                    val scale=960f/maxOf(copy.width,copy.height)
+                    val small=Bitmap.createScaledBitmap(copy,(copy.width*scale.coerceAtMost(1f)).toInt().coerceAtLeast(1),(copy.height*scale.coerceAtMost(1f)).toInt().coerceAtLeast(1),true)
+                    val bytes=ByteArrayOutputStream(); small.compress(Bitmap.CompressFormat.JPEG,70,bytes)
+                    val width=small.width; val height=small.height
+                    if (small !== copy) small.recycle(); copy.recycle()
+                    if (gen != generation) error("Screen changed during capture")
+                    server?.send(JSONObject().put("type","screenshot").put("id",id).put("revision",rev).put("width",width).put("height",height).put("jpeg",Base64.encodeToString(bytes.toByteArray(),Base64.NO_WRAP)))
+                } catch(e: Exception) { server?.send(JSONObject().put("type","screenshot").put("id",id).put("error",e.message)) }
+                finally { buffer.close() }
+            }
+            override fun onFailure(code: Int) { server?.send(JSONObject().put("type","screenshot").put("id",id).put("error","Screenshot unavailable/protected (Android error $code)")) }
+        })
+    }
+}
