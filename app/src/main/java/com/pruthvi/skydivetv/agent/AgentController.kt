@@ -26,8 +26,10 @@ class AgentController(val companion: CompanionClient, private val remote: TvCont
     fun stop() { task?.cancel(); task=null; state.value="CANCELLED"; note("Stopped"); scope.launch { runCatching { companion.request("STOP") } } }
     fun close() { stop(); recognizer.close(); companion.close() }
     fun execute(instruction: String) {
+        val previous=task
         stop()
         task=scope.launch {
+            previous?.join()
             val started=android.os.SystemClock.elapsedRealtime(); actions=0
             try {
                 withTimeout(60000) {
@@ -68,9 +70,32 @@ class AgentController(val companion: CompanionClient, private val remote: TvCont
         return withTimeoutOrNull(2200) { companion.screen.filterNotNull().first { predicate(it) } }
     }
     private suspend fun guard() { currentCoroutineContext().ensureActive(); check(remote.ready && companion.authorised.value) { "TV connection lost" }; check(++actions<=35) { "Action limit reached" }; state.value="EXECUTING" }
+    suspend fun executeAction(action: String, target: String = ""): JSONObject? {
+        when(action) {
+            "OBSERVE" -> return observe()
+            "WAIT_FOR_CHANGE" -> { val before=observe(); return change(before) }
+            "STOP" -> { stop(); return null }
+            "OPEN_APP" -> open(target)
+            "TYPE_TEXT" -> type(target)
+            "CLICK_NODE" -> select(target)
+            "FOCUS_NODE" -> { val s=observe(); val n=nodes(s).singleOrNull { label(it).equals(target,true) } ?: error("Target absent or ambiguous"); check(node(action,n,s)) { "Focus rejected" } }
+            "SCROLL_FORWARD" -> key("DOWN")
+            "SCROLL_BACKWARD" -> key("UP")
+            else -> key(action)
+        }
+        return companion.screen.value
+    }
+    private fun requireSafeScreen(s: JSONObject) {
+        val visible=nodes(s).joinToString(" ") { label(it) }
+        check(!Regex("(?i)(confirm purchase|payment method|credit card|factory reset|subscribe now|grant permission|switch account|uninstall app)").containsMatchIn(visible)) { "Sensitive screen: use manual control and explicit confirmation" }
+    }
+    private fun sensitive(text: String)=Regex("(?i)\\b(buy|purchase|subscribe|payment|account|reset|uninstall|grant|allow|delete|remove|install)\\b").containsMatchIn(text)
     suspend fun key(action: String) {
         val code=when(action) { "UP"->19; "DOWN"->20; "LEFT"->21; "RIGHT"->22; "OK"->23; "HOME"->3; "BACK"->4; "PLAY_PAUSE"->85; "VOLUME_UP"->24; "VOLUME_DOWN"->25; "MUTE"->91; else->error("Unsupported command: $action") }
-        val before=observe(); guard(); note("Sending $action"); remote.executeAgentKey(code)
+        val before=observe()
+        if(action=="OK") requireSafeScreen(before)
+        if(action=="OK") check(!nodes(before).any { it.optBoolean("focused") && sensitive(label(it)) }) { "Sensitive action requires manual confirmation" }
+        guard(); note("Sending $action"); remote.executeAgentKey(code)
         val after=change(before)
         if (action in listOf("VOLUME_UP","VOLUME_DOWN","MUTE","PLAY_PAUSE")) { note("Command sent; result unknown without observable player/volume state"); error("Result unknown; use manual control to confirm") }
         check(after != null) { "$action sent; no observable change — result unknown" }
@@ -93,14 +118,19 @@ class AgentController(val companion: CompanionClient, private val remote: TvCont
             check(!Regex("(?i)(purchase|subscribe|buy|payment|reset|uninstall|permission|account|allow|grant|delete|remove)").containsMatchIn(label(target))) { "Sensitive target requires manual confirmation" }
             val focused=all.firstOrNull { it.optBoolean("focused") }
             if (focused?.optString("id")==target.optString("id")) { key("OK"); return }
+            requireSafeScreen(s)
             note("Found ${label(target)}")
             if (target.optBoolean("clickable") && node("CLICK_NODE",target,s)) {
-                check(change(s)!=null) { "Click accepted, result unknown" }; note("Click produced a screen transition"); return
+                check(change(s) { next -> next.optString("packageName")!=s.optString("packageName") ||
+                    nodes(next).none { label(it).equals(label(target),true) } ||
+                    nodes(next).any { it.optBoolean("focused") && !label(it).equals(label(target),true) }
+                }!=null) { "Click accepted, expected transition unconfirmed" }; note("Click produced an observed transition"); return
             }
             if (node("FOCUS_NODE",target,s)) {
-                val next=change(s) { it.optString("focusedNodeId")==target.optString("id") }
+                val next=change(s) { nodes(it).any { n -> n.optBoolean("focused") && label(n).equals(label(target),true) && n.optString("resourceId")==target.optString("resourceId") } }
                 if (next!=null) { key("OK"); return }
             }
+            if(companion.screen.value?.optLong("revision") != s.optLong("revision")) return@repeat
             val current=focused ?: run { read(); error("No reliable focused item; stopping") }
             val signature=s.optString("packageName")+current.optString("id")+label(current)
             visited[signature]=(visited[signature]?:0)+1
@@ -124,10 +154,15 @@ class AgentController(val companion: CompanionClient, private val remote: TvCont
     }
     suspend fun type(text: String) {
         val before=observe(); guard()
-        check(nodes(before).any { it.optBoolean("editable") && it.optBoolean("focused") }) { "No observable focused editable field; type manually" }
-        remote.executeAgentText(text)
-        // Editable contents are deliberately redacted by the observer.
-        change(before); error("Text sent; field contents are private, result unknown")
+        val field=nodes(before).firstOrNull { it.optBoolean("editable") && it.optBoolean("focused") && !it.optBoolean("password") } ?: error("No observable focused editable field; type manually")
+        val expected: Int
+        if(remote.imeAvailable) { remote.executeAgentText(text); expected=field.optInt("textLength",0)+text.length }
+        else {
+            val result=companion.request("TYPE_TEXT",JSONObject().put("revision",before.getLong("revision")).put("nodeId",field.getString("id")).put("text",text))
+            check(result.optString("status")=="accepted") { result.optString("error") }; expected=text.length
+        }
+        check(change(before) { s -> nodes(s).any { it.optBoolean("editable") && it.optBoolean("focused") && it.optInt("textLength",-1)==expected } } != null) { "Text sent; resulting field length not verified" }
+        note("Verified editable field length changed as expected; contents remain private")
     }
     suspend fun read() {
         val s=observe(); val text=nodes(s).map { label(it) }.filter { it.isNotBlank() }.distinct()
@@ -138,9 +173,10 @@ class AgentController(val companion: CompanionClient, private val remote: TvCont
         val bytes=Base64.decode(image.getString("jpeg"),Base64.NO_WRAP)
         val bitmap=BitmapFactory.decodeByteArray(bytes,0,bytes.size) ?: error("Invalid screenshot")
         try {
-            val result=suspendCancellableCoroutine<com.google.mlkit.vision.text.Text> { cont ->
-                recognizer.process(InputImage.fromBitmap(bitmap,0)).addOnSuccessListener { if(cont.isActive) cont.resume(it) }.addOnFailureListener { if(cont.isActive) cont.resumeWithException(it) }
+            val result=kotlin.coroutines.suspendCoroutine<com.google.mlkit.vision.text.Text> { cont ->
+                recognizer.process(InputImage.fromBitmap(bitmap,0)).addOnSuccessListener { cont.resume(it) }.addOnFailureListener { cont.resumeWithException(it) }
             }
+            currentCoroutineContext().ensureActive()
             check(companion.screen.value?.optLong("revision")==rev) { "OCR discarded: screen changed" }
             ocr.value=result.textBlocks.joinToString("\n") { b -> "${b.text} ${b.boundingBox}" }
             note("OCR (revision $rev, text evidence only): ${result.text.take(1000)}")

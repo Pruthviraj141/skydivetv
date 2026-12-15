@@ -78,7 +78,7 @@ class CompanionClient(context: Context, private val scope: CoroutineScope) {
                             val m=JSONObject(text)
                             when(m.optString("type")) {
                                 "authorised" -> { saveToken(m.getString("token")); authorised.value=true; status.value="Companion authorised · accessibility enabled" }
-                                "screen" -> { screen.value=m; receivedAt=android.os.SystemClock.elapsedRealtime() }
+                                "screen" -> { ScreenState.parse(m); screen.value=m; receivedAt=android.os.SystemClock.elapsedRealtime() }
                                 "error" -> status.value=m.optString("error")
                             }
                             pending.remove(m.optString("id"))?.complete(m)

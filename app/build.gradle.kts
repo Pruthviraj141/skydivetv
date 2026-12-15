@@ -23,6 +23,8 @@ protobuf {
     generateProtoTasks { all().forEach { it.builtins { create("java") { option("lite") } } } }
 }
 dependencies {
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
     implementation("org.java-websocket:Java-WebSocket:1.5.7")
     implementation("com.google.mlkit:text-recognition:16.0.1")
     implementation(platform("androidx.compose:compose-bom:2025.04.01"))
