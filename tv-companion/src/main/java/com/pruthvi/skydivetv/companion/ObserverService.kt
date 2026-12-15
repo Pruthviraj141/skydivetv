@@ -71,7 +71,7 @@ class ObserverService : AccessibilityService() {
                         .put("accessibilityFocused",n.isAccessibilityFocused).put("selected",n.isSelected).put("clickable",n.isClickable)
                         .put("scrollable",n.isScrollable).put("editable",n.isEditable).put("enabled",n.isEnabled)
                         .put("textLength",if(n.isEditable && !n.isPassword) n.text?.length ?: 0 else -1)
-                        .put("password",n.isPassword).put("actions",JSONArray(n.actionList.map { a -> a.id })))
+                        .put("collectionItem",n.collectionItemInfo!=null).put("row",n.collectionItemInfo?.rowIndex ?: -1).put("column",n.collectionItemInfo?.columnIndex ?: -1).put("password",n.isPassword).put("actions",JSONArray(n.actionList.map { a -> a.id })))
                 }
             }
         } } finally { it.recycle() } }

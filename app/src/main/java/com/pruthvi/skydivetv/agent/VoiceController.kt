@@ -19,6 +19,9 @@ class VoiceController(private val context:Context, private val submit:(String)->
     private var audio:java.io.File?=null
     private var generation=0
     private var started=0L
+    val sessionId get()=generation
+    private val handler=android.os.Handler(android.os.Looper.getMainLooper())
+    private fun bound(id:Int) { handler.postDelayed({ if(id==generation && state.value in listOf("LISTENING","TRANSCRIBING")) { cancel(); error.value="20-second speech limit reached; retry a shorter instruction" } },20000) }
     fun start(language:String="Automatic") {
         cancel(); val id=++generation; transcript.value=""; error.value=""
         if(!SpeechRecognizer.isRecognitionAvailable(context)) { state.value="FAILED"; error.value="No Android speech recognition service installed"; return }
@@ -30,11 +33,11 @@ class VoiceController(private val context:Context, private val submit:(String)->
             override fun onRmsChanged(rmsdB:Float) {}
             override fun onBufferReceived(buffer:ByteArray?) {}
             override fun onEndOfSpeech() { if(valid()) state.value="TRANSCRIBING" }
-            override fun onError(code:Int) { if(valid()) { state.value="FAILED"; error.value="Speech recognition error $code. Retry or use Groq mode."; cleanup() } }
+            override fun onError(code:Int) { if(valid()) { generation++; state.value="FAILED"; error.value="Speech recognition error $code. Retry or use Groq mode."; cleanup() } }
             override fun onResults(results:Bundle?) {
                 if(!valid()) return
                 val text=results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-                transcript.value=text; cleanup()
+                generation++; transcript.value=text; cleanup()
                 if(text.isBlank()) { state.value="FAILED"; error.value="No speech heard" } else { state.value="COMPLETED"; submit(text) }
                 android.util.Log.d("SkyDiveVoice","speech final ${SystemClock.elapsedRealtime()-started}ms")
             }
@@ -48,7 +51,7 @@ class VoiceController(private val context:Context, private val submit:(String)->
             intent.putStringArrayListExtra(RecognizerIntent.EXTRA_LANGUAGE_DETECTION_ALLOWED_LANGUAGES,arrayListOf("en-IN","hi-IN","mr-IN"))
             intent.putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_SWITCH,RecognizerIntent.LANGUAGE_SWITCH_BALANCED)
         }
-        started=SystemClock.elapsedRealtime(); state.value="LISTENING"; recognizer?.startListening(intent)
+        started=SystemClock.elapsedRealtime(); state.value="LISTENING"; bound(id); runCatching { recognizer?.startListening(intent) }.onFailure { cancel(); error.value=it.message.orEmpty() }
     }
     fun startGroq() {
         cancel(); transcript.value=""; error.value=""
@@ -59,7 +62,7 @@ class VoiceController(private val context:Context, private val submit:(String)->
             r.setOutputFormat(android.media.MediaRecorder.OutputFormat.MPEG_4)
             r.setAudioEncoder(android.media.MediaRecorder.AudioEncoder.AAC)
             r.setAudioEncodingBitRate(64000); r.setAudioSamplingRate(16000); r.setOutputFile(file.absolutePath)
-            r.prepare(); r.start(); recorder=r; audio=file; state.value="LISTENING"
+            recorder=r; audio=file; r.prepare(); r.start(); state.value="LISTENING"; bound(generation)
         } catch(e:Exception) { recorder?.release(); recorder=null; audio?.delete(); audio=null; state.value="FAILED"; error.value=e.message ?: "Recording failed" }
     }
     fun finishGroq():java.io.File? {
@@ -68,10 +71,10 @@ class VoiceController(private val context:Context, private val submit:(String)->
         catch(e:Exception) { file?.delete(); state.value="FAILED"; error.value="Recording too short or failed"; return null }
         finally { recorder?.release(); recorder=null }
     }
-    fun setGroqResult(text:String) { transcript.value=text; state.value="COMPLETED"; submit(text) }
+    fun setGroqResult(text:String,id:Int=sessionId) { if(id!=generation) return; generation++; transcript.value=text; state.value="COMPLETED"; submit(text) }
     fun setGroqError(message:String) { error.value=message; state.value="FAILED" }
     fun finish() { if(state.value=="LISTENING") { state.value="TRANSCRIBING"; recognizer?.stopListening() } }
-    fun cancel() { generation++; cleanup(); recorder?.let { runCatching { it.stop() }; it.release() }; recorder=null; audio?.delete(); audio=null; state.value="CANCELLED" }
+    fun cancel() { generation++; handler.removeCallbacksAndMessages(null); cleanup(); recorder?.let { runCatching { it.stop() }; it.release() }; recorder=null; audio?.delete(); audio=null; state.value="CANCELLED" }
     private fun cleanup() { recognizer?.destroy(); recognizer=null }
     fun close()=cancel()
 }

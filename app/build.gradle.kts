@@ -23,6 +23,7 @@ protobuf {
     generateProtoTasks { all().forEach { it.builtins { create("java") { option("lite") } } } }
 }
 dependencies {
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
     implementation("org.java-websocket:Java-WebSocket:1.5.7")

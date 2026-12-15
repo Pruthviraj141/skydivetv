@@ -15,8 +15,18 @@ object IntentParser {
         else->1
     }
     fun parse(input:String, activeApp:String=""):List<AgentGoal> {
+        val cleaned=input.trim().replace(Regex("(?i)^no[, ]+"),"").replace(Regex("(?i) instead[.!]?$"),"")
+        if(cleaned!=input.trim()) return parse(cleaned,activeApp)
         val n=norm(input); if(n.isBlank()) return listOf(AgentGoal("UNKNOWN"))
         val c=count(n)
+        if(n in listOf("up","down","left","right")) return listOf(AgentGoal("MOVE_FOCUS",direction=n.uppercase()))
+        if(n in listOf("ok","select focused item","play that","open it")) return listOf(AgentGoal("SELECT_ITEM",target="highlighted item"))
+        Regex("(?i)^(?:select|play|open) (?:the )?(first|second|third|1|2|3) (?:video|item|one|result)$").matchEntire(n)?.let {
+            val order=when(it.groupValues[1]) { "first","1"->1; "second","2"->2; else->3 }
+            return listOf(AgentGoal("SELECT_ITEM",ordinal=order))
+        }
+        Regex("(?i)^(.+?) pe (.+?) (?:lagao|chalu karo)$").matchEntire(input.trim())?.let { return listOf(AgentGoal("PLAY_CONTENT",app=it.groupValues[1],query=it.groupValues[2])) }
+        if(n=="मराठी गाणी लाव") return listOf(AgentGoal("PLAY_CONTENT",query="मराठी गाणी"))
         Regex("(?i)^(?:open |launch )(.+?) and search for (.+)$").matchEntire(input.trim())?.let {
             return listOf(AgentGoal("OPEN_APP",app=it.groupValues[1].trim()),AgentGoal("SEARCH",query=it.groupValues[2].trim()))
         }
