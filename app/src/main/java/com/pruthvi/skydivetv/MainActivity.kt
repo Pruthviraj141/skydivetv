@@ -47,6 +47,7 @@ class TvController(private val context: Context) : TvDiscovery.Listener, RemoteS
     private var retryJob: Job? = null
     private var selected: TvDiscovery.FoundTv? = null
     private var manual = false
+    val contextForAgent: Context get() = context
     val agent = AgentController(CompanionClient(context, scope), this, scope)
     val tvHost get() = selected?.host.orEmpty()
     val devices = mutableStateMapOf<String, TvDiscovery.FoundTv>()

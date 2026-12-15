@@ -15,6 +15,9 @@ import kotlin.coroutines.resumeWithException
 import kotlin.math.abs
 
 class AgentController(val companion: CompanionClient, private val remote: TvController, private val scope: CoroutineScope) {
+    val groq=GroqClient(remote.contextForAgent)
+    var lastInstruction=""
+    var lastSuccess=""
     val state=MutableStateFlow("IDLE")
     val activity=MutableStateFlow("")
     val log=MutableStateFlow<List<String>>(emptyList())
@@ -29,37 +32,54 @@ class AgentController(val companion: CompanionClient, private val remote: TvCont
     fun close() { stop(); recognizer.close(); companion.close() }
     fun execute(instruction: String) {
         val previous=task
-        stop()
+        task?.cancel()
         task=scope.launch {
             previous?.join()
             val started=android.os.SystemClock.elapsedRealtime(); actions=0
             try {
-                withTimeout(60000) {
-                    check(remote.ready) { "TV remote is disconnected" }
-                    observe()
-                    val input=instruction.trim()
-                    check(input.isNotBlank()) { "Enter a command" }
-                    check(!Regex("(?i)\\b(buy|purchase|subscribe|payment|account|uninstall|reset|permission|password|allow|grant|install|delete|remove)\\b").containsMatchIn(input)) { "Sensitive task requires manual control and explicit confirmation" }
-                    when {
-                        input.equals("Read the current screen",true) -> read()
-                        input.startsWith("type ",true) -> type(input.substring(5).removeSurrounding("\""))
-                        input.startsWith("open youtube and search for ",true) -> { open("YouTube"); select("Search"); type(input.substring("open youtube and search for ".length)); note("Search text entered; submission requires another explicit action") }
-                        input.startsWith("open ",true) -> open(input.substring(5))
-                        input.startsWith("select ",true) -> select(input.substring(7))
-                        input.startsWith("click ",true) -> select(input.substring(6))
-                        input.startsWith("scroll ",true) -> {
-                            val match=Regex("(?i)scroll (up|down|left|right)(?: (one|two|three|[1-9]) times?)?").matchEntire(input) ?: error("Use scroll down, or scroll down three times")
-                            val count=when(match.groupValues[2].lowercase()) { "","one"->1; "two"->2; "three"->3; else->match.groupValues[2].toInt() }
-                            repeat(count) { key(match.groupValues[1].uppercase()) }
-                        }
-                        else -> key(when(input.lowercase()) { "go home"->"HOME"; "go back"->"BACK"; else->input.uppercase().replace(' ','_') })
-                    }
+                state.value="INTERPRETING"; note("Understanding instruction")
+                val input=instruction.trim(); check(input.isNotBlank()) { "Enter a command" }
+                check(!Regex("(?i)\\b(buy|purchase|subscribe|payment|account|uninstall|reset|permission|password|allow|grant|install|delete|remove)\\b").containsMatchIn(input)) { "Sensitive task requires manual control" }
+                val screen=companion.screen.value
+                val app=screen?.optString("packageName").orEmpty()
+                var goals=IntentParser.parse(input,app)
+                if(goals.single().intent=="UNKNOWN" && groq.enabled && groq.hasKey()) {
+                    val labels=screen?.optJSONArray("nodes")?.let { a -> (0 until minOf(a.length(),12)).joinToString(", ") { a.getJSONObject(it).optString("text") } }.orEmpty()
+                    goals=listOf(groq.interpret(input,"app=$app labels=$labels"))
                 }
-                state.value="COMPLETED"; note("Completed with observed evidence")
-            } catch(e: CancellationException) { state.value="CANCELLED"; note("Cancelled or task time limit reached") }
+                check(goals.none { it.intent=="UNKNOWN" }) { "Instruction unclear; edit it or enable Groq fallback" }
+                lastInstruction=input
+                withTimeout(60000) { goals.forEach { goal -> currentCoroutineContext().ensureActive(); runGoal(goal) } }
+                lastSuccess=input; state.value="COMPLETED"; note("Task completed")
+            } catch(e: CancellationException) { state.value="CANCELLED"; note("Stopped") }
             catch(e: Exception) { state.value="FAILED"; note(e.message ?: "Task failed") }
-            finally { runCatching { withContext(NonCancellable) { withTimeout(1000) { companion.request("STOP") } } }; android.util.Log.d("SkyDiveAgent","task ${android.os.SystemClock.elapsedRealtime()-started}ms") }
+            finally { android.util.Log.d("SkyDiveAgent","task ${android.os.SystemClock.elapsedRealtime()-started}ms") }
         }
+    }
+    private suspend fun runGoal(goal:AgentGoal) {
+        if(goal.intent in listOf("STOP","CANCEL")) { stop(); return }
+        check(remote.ready) { "TV remote disconnected" }
+        when(goal.intent) {
+            "GO_HOME" -> directKey(3,"Home")
+            "GO_BACK" -> directKey(4,"Back")
+            "VOLUME_UP" -> repeat(goal.count) { directKey(24,"Volume up") }
+            "VOLUME_DOWN" -> repeat(goal.count) { directKey(25,"Volume down") }
+            "MUTE" -> directKey(91,"Mute")
+            "PLAY","PAUSE","PLAY_PAUSE" -> directKey(85,"Play/pause")
+            "MOVE_FOCUS","SCROLL" -> repeat(goal.count) { key(goal.direction) }
+            "OPEN_APP" -> open(goal.app)
+            "SELECT_ITEM" -> select(goal.target)
+            "TYPE_TEXT" -> type(goal.target)
+            "READ_SCREEN" -> read()
+            "SEARCH" -> { select("Search"); type(goal.query) }
+            "PLAY_CONTENT","NEXT_ITEM","PREVIOUS_ITEM","CORRECT_TASK" -> error("${goal.intent} needs Stage 3 navigation or a visible target; no action taken")
+            else -> error("Unsupported goal ${goal.intent}")
+        }
+    }
+    private suspend fun directKey(code:Int,label:String) {
+        currentCoroutineContext().ensureActive(); state.value="EXECUTING"; note(label)
+        remote.executeAgentKey(code)
+        note("$label command sent; TV result may be unobservable")
     }
     suspend fun observe(): JSONObject {
         state.value="OBSERVING"
