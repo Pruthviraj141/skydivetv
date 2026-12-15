@@ -55,6 +55,8 @@ class TvController(private val context: Context) : TvDiscovery.Listener, RemoteS
         private set
     var appLinksAvailable by mutableStateOf(false)
         private set
+    var ready by mutableStateOf(false)
+        private set
     val connected get() = session?.isReady == true
 
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
@@ -86,28 +88,31 @@ class TvController(private val context: Context) : TvDiscovery.Listener, RemoteS
     } }
     fun select(tv: TvDiscovery.FoundTv) {
         if (selected == tv && (connectionJob?.isActive == true || connected || state == "Pairing")) return
-        selected = tv; manual = false; retryJob?.cancel(); val old = session; session = null; old?.close(); connect(tv)
+        selected = tv; manual = false; retryJob?.cancel(); val old = session; session = null; ready = false; old?.close(); connect(tv)
     }
     fun connectIp(host: String) {
         if (host.isBlank()) return
         manual = true
         val tv = TvDiscovery.FoundTv(host, host.trim(), 6466, emptyMap())
-        selected = tv; retryJob?.cancel(); val old = session; session = null; old?.close(); connect(tv)
+        selected = tv; retryJob?.cancel(); val old = session; session = null; ready = false; old?.close(); connect(tv)
     }
+    fun reconnect() { selected?.let { tv -> retryJob?.cancel(); connect(tv) } }
     private fun connect(tv: TvDiscovery.FoundTv) {
         connectionJob?.cancel()
         connectionJob = scope.launch {
-            state = "Connecting"; detail = tv.serviceName
+            ready = false; state = "Connecting"; detail = "Opening TV controls at ${tv.host}:6466"
             val fingerprint = preferences.getString(tv.serviceName, null)
             if (fingerprint == null) { beginPairing(tv); return@launch }
             try {
                 val s = RemoteSession(tv.host, fingerprint, this@TvController)
                 session = s
                 withContext(Dispatchers.IO) { s.connect(scope) }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 session = null
                 if (e is RemoteSession.RemoteException && e.code == "PAIRING_REQUIRED") beginPairing(tv)
-                else { state = "Unavailable"; detail = e.message ?: "Connection failed"; scheduleRetry(tv) }
+                else { state = "Unavailable"; detail = "TV controls failed: ${e.message ?: "Connection error"}"; scheduleRetry(tv) }
             }
         }
     }
@@ -154,15 +159,15 @@ class TvController(private val context: Context) : TvDiscovery.Listener, RemoteS
     } }
     override fun onReady(session: RemoteSession) { scope.launch {
         if (this@TvController.session == session) {
-            state = "Connected"; detail = selected?.serviceName ?: "TV"
+            ready = true; state = "Ready"; detail = "TV controls connected: ${selected?.serviceName ?: "TV"}"
             imeAvailable = session.activeFeatures and RemoteSession.FEATURE_IME != 0
             appLinksAvailable = session.activeFeatures and RemoteSession.FEATURE_APP_LINK != 0
         }
     } }
     override fun onClosed(session: RemoteSession, error: RemoteSession.RemoteException?) { scope.launch {
         if (this@TvController.session == session) {
-            this@TvController.session = null; state = "Unavailable"
-            detail = error?.message ?: "Disconnected"
+            this@TvController.session = null; ready = false; state = "Unavailable"
+            detail = "TV controls disconnected: ${error?.message ?: "Connection closed"}"
             selected?.let { scheduleRetry(it) }
         }
     } }
@@ -180,12 +185,13 @@ private fun RemoteScreen(remote: TvController) {
     var code by remember { mutableStateOf("") }
     var ip by remember { mutableStateOf("") }
     var text by remember { mutableStateOf("") }
-    val enabled = remote.connected
+    val enabled = remote.ready
     MaterialTheme(colorScheme = darkColorScheme()) {
         Column(Modifier.fillMaxSize().background(Color(0xFF101116)).verticalScroll(rememberScrollState()).padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text("SkyDiveTV", style = MaterialTheme.typography.headlineMedium)
             Text(remote.state, color = MaterialTheme.colorScheme.primary)
             Text(remote.detail)
+            if (remote.state == "Unavailable") Button(onClick = { remote.reconnect() }) { Text("Reconnect") }
             if (remote.devices.size > 1) remote.devices.values.forEach { tv ->
                 Button(onClick = { remote.select(tv) }) { Text(tv.serviceName + "  " + tv.host) }
             }
