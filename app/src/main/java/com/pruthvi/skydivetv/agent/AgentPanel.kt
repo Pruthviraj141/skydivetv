@@ -19,7 +19,7 @@ fun AgentPanel(remote: TvController) {
     var transcriptionJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val voice=remember { VoiceController(context) { agent.execute(it) } }
     DisposableEffect(Unit) { onDispose { voice.close() } }
-    val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if(ok) voice.start() }
+    val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if(ok) { if(provider=="Groq") voice.startGroq() else voice.start(language) } }
     val status by agent.companion.status.collectAsState()
     val screen by agent.companion.screen.collectAsState()
     val state by agent.state.collectAsState()
@@ -55,7 +55,7 @@ fun AgentPanel(remote: TvController) {
     }
     TextButton(onClick={settings=!settings}) { Text("Voice and Groq settings") }
     if(settings) {
-        Row { listOf("Android","Groq").forEach { choice -> TextButton(onClick={provider=choice}) { Text(if(provider==choice) "✓ $choice" else choice) } }
+        Row { listOf("Android","Groq").forEach { choice -> TextButton(onClick={provider=choice}) { Text(if(provider==choice) "✓ $choice" else choice) } } }
         Text("Groq audio sends your recording to Groq only when Groq mode is selected.")
         Text("Recognition language")
         Row { listOf("Automatic","en-IN","hi-IN","mr-IN").forEach { option -> TextButton(onClick={language=option}) { Text(if(language==option) "✓ $option" else option) } } }
