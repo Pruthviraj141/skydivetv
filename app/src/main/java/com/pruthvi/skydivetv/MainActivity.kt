@@ -236,6 +236,7 @@ private fun RemoteScreen(remote: TvController) {
                  else darkColorScheme(primary = Color(0xFF9CB6FF), surface = Color(0xFF171A22), background = Color(0xFF0D1017))
     MaterialTheme(colorScheme = colors) {
         val enabled = remote.ready
+        val companionReady by remote.agent.companion.authorised.collectAsState()
         @Composable fun remoteKey(label: String, code: Int, modifier: Modifier = Modifier) {
             val interaction = remember { MutableInteractionSource() }
             val pressed by interaction.collectIsPressedAsState()
@@ -256,7 +257,7 @@ private fun RemoteScreen(remote: TvController) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(remote.tvIdentity.ifBlank { "SkyDiveTV" }, style = MaterialTheme.typography.titleLarge)
-                    Text(if (enabled) "TV connected" else remote.state, color = MaterialTheme.colorScheme.primary)
+                    Text(if (enabled) "TV connected · Agent ${if (companionReady) "ready" else "setup needed"}" else remote.state, color = MaterialTheme.colorScheme.primary)
                 }
                 remoteKey("⏻", KeyEvent.KEYCODE_POWER, Modifier.size(52.dp))
             }

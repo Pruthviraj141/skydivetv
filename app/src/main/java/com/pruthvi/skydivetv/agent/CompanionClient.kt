@@ -126,5 +126,5 @@ class CompanionClient(context: Context, private val scope: CoroutineScope) {
         }
         finally { pending.remove(id); android.util.Log.d("SkyDiveAgent","$action round trip ${android.os.SystemClock.elapsedRealtime()-start}ms") }
     }
-    fun close() { connection?.cancel(); connection=null; val old=socket; socket=null; old?.close(); pending.values.forEach { it.cancel() }; pending.clear(); authorised.value=false; screen.value=null }
+    fun close() { connection?.cancel(); connection=null; val old=socket; socket=null; old?.close(); pending.values.forEach { it.cancel() }; pending.clear(); authorised.value=false; screen.value=null; status.value="Companion disconnected" }
 }
