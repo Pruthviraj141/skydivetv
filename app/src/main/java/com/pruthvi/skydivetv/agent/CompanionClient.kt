@@ -55,7 +55,7 @@ class CompanionClient(context: Context, private val scope: CoroutineScope) {
         if (prefs.getString("pin_$identity","") != pin) {
             if (prefs.getString("pin","") == pin && prefs.contains("token"))
                 prefs.edit().putString("token_$identity",prefs.getString("token","")).apply()
-            else if (prefs.getString("pin_$identity","").isBlank()) {
+            else if (prefs.getString("pin_$identity","").orEmpty().isBlank()) {
                 val old = prefs.all.entries.firstOrNull { it.key.startsWith("pin_") && it.value == pin }
                 old?.let { prefs.getString("token_${it.key.removePrefix("pin_")}",null) }?.let { prefs.edit().putString("token_$identity",it).apply() }
             }
