@@ -56,12 +56,9 @@ fun AgentPanel(remote: TvController) {
     var intentModel by remember { mutableStateOf(agent.groq.model) }
     LaunchedEffect(partial) { if(partial.isNotBlank()) command=partial }
     Text("SkyDiveTV Agent",style=MaterialTheme.typography.titleLarge)
-    Text(status)
-    Text("Accessibility: ${if(authorised) "enabled" else "unknown / disconnected"}")
-    Text("Application: ${screen?.optString("packageName").orEmpty()}")
+    Text(if(authorised) "Screen observation connected" else status,color=MaterialTheme.colorScheme.primary)
     val nodes=screen?.optJSONArray("nodes")
     val focused=nodes?.let { a -> (0 until a.length()).map { a.getJSONObject(it) }.firstOrNull { it.optBoolean("focused") } }
-    Text("Focus: ${focused?.optString("text")?.ifBlank { focused.optString("description") }.orEmpty()}")
     if(remote.ready && !authorised) {
         val saved = agent.companion.hasSavedToken(remote.tvIdentity)
         Text(when {
@@ -75,6 +72,9 @@ fun AgentPanel(remote: TvController) {
     }
     TextButton(onClick={settings=!settings}) { Text("Voice and Groq settings") }
     if(settings) {
+        Text("Accessibility: ${if(authorised) "connected" else "unavailable"}")
+        Text("Application: ${screen?.optString("packageName").orEmpty()}")
+        Text("Focus: ${focused?.optString("text")?.ifBlank { focused.optString("description") }.orEmpty()}")
         Row { listOf("Android","Groq").forEach { choice -> TextButton(onClick={provider=choice; voicePrefs.edit().putString("provider",choice).apply()}) { Text(if(provider==choice) "✓ $choice" else choice) } } }
         Text("Groq audio sends your recording to Groq only when Groq mode is selected.")
         Text("Recognition language")
@@ -121,8 +121,8 @@ fun AgentPanel(remote: TvController) {
                 if(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED) { if(provider=="Groq") voice.startGroq() else voice.start(language) }
                 else permission.launch(Manifest.permission.RECORD_AUDIO)
             }
-        }) { Text(if(voiceState=="LISTENING") "Finish speech" else "🎙 Speak") }
-        Button(onClick={transcriptionJob?.cancel(); voice.cancel()}) { Text("Cancel voice") }
+        },modifier=androidx.compose.ui.Modifier.defaultMinSize(minHeight=64.dp)) { Text(if(voiceState=="LISTENING") "Finish speech" else "🎙 Speak") }
+        if(voiceState in listOf("LISTENING","TRANSCRIBING")) Button(onClick={transcriptionJob?.cancel(); voice.cancel()}) { Text("Cancel voice") }
     }
     if(partial.isNotBlank()) Text("Heard: $partial")
     OutlinedTextField(command,{command=it},label={Text("Edit or type TV instruction")})
@@ -131,5 +131,5 @@ fun AgentPanel(remote: TvController) {
         Button(onClick={transcriptionJob?.cancel(); voice.cancel(); agent.stop()}) { Text("Stop") }
     }
     if(currentGoal.isNotBlank()) Text("Goal: $currentGoal")
-    log.takeLast(6).forEach { Text(it) }
+    log.takeLast(3).forEach { Text(it,style=MaterialTheme.typography.bodySmall) }
 }

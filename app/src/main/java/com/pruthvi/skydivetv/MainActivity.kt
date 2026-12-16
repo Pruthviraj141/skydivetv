@@ -13,6 +13,7 @@ import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -294,6 +295,8 @@ private fun RemoteScreen(remote: TvController) {
                 enabled = enabled,
                 interactionSource = interaction,
                 modifier = modifier.defaultMinSize(minHeight = 48.dp).scale(scale),
+                shape = if (code in listOf(KeyEvent.KEYCODE_DPAD_UP,KeyEvent.KEYCODE_DPAD_DOWN,KeyEvent.KEYCODE_DPAD_LEFT,KeyEvent.KEYCODE_DPAD_RIGHT,KeyEvent.KEYCODE_DPAD_CENTER,KeyEvent.KEYCODE_POWER)) CircleShape else MaterialTheme.shapes.large,
+                colors = ButtonDefaults.buttonColors(containerColor = if (code==KeyEvent.KEYCODE_DPAD_CENTER) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant, contentColor = if (code==KeyEvent.KEYCODE_DPAD_CENTER) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant),
                 contentPadding = PaddingValues(horizontal = 8.dp)
             ) { Text(label) }
         }
@@ -310,7 +313,7 @@ private fun RemoteScreen(remote: TvController) {
                 }
                 remoteKey("⏻", KeyEvent.KEYCODE_POWER, Modifier.size(52.dp))
             }
-            if (!enabled || remote.detail.isNotBlank()) Text(remote.detail, style = MaterialTheme.typography.bodySmall)
+            if (!enabled && remote.detail.isNotBlank()) Text(remote.detail, style = MaterialTheme.typography.bodySmall)
             if (remote.state == "Unavailable") Button(onClick = { remote.reconnect() }) { Text("Reconnect TV") }
             if (remote.pairingChanged) Button(onClick = { remote.pairAgain() }) { Text("Pair again with this TV") }
             if (remote.devices.size > 1) remote.devices.values.forEach { tv ->
@@ -321,7 +324,7 @@ private fun RemoteScreen(remote: TvController) {
                 Button(onClick = { remote.submitCode(code) }, enabled = PairingSecret.normalizeCode(code) != null) { Text("Pair TV") }
             }
             Spacer(Modifier.height(20.dp))
-            Box(Modifier.size(270.dp).background(MaterialTheme.colorScheme.surface, CircleShape)) {
+            Box(Modifier.size(270.dp).background(MaterialTheme.colorScheme.surface, CircleShape).border(1.dp,MaterialTheme.colorScheme.outline.copy(alpha=0.45f),CircleShape)) {
                 remoteKey("▲", KeyEvent.KEYCODE_DPAD_UP, Modifier.align(Alignment.TopCenter).padding(top = 8.dp).size(68.dp))
                 remoteKey("◀", KeyEvent.KEYCODE_DPAD_LEFT, Modifier.align(Alignment.CenterStart).padding(start = 8.dp).size(68.dp))
                 remoteKey("OK", KeyEvent.KEYCODE_DPAD_CENTER, Modifier.align(Alignment.Center).size(78.dp))
