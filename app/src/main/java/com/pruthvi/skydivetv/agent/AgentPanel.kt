@@ -57,7 +57,9 @@ fun AgentPanel(remote: TvController) {
     var intentModel by remember { mutableStateOf(agent.groq.model) }
     LaunchedEffect(partial) { if(partial.isNotBlank()) command=partial }
     Text("SkyDiveTV Agent",style=MaterialTheme.typography.titleLarge)
-    Text(if(authorised) "Screen observation connected" else status,color=MaterialTheme.colorScheme.primary)
+    Text(if(authorised) {
+        if(screen==null) "Companion connected · waiting for screen" else "Companion connected · last screen revision ${screen?.optLong("revision") ?: 0}"
+    } else status,color=MaterialTheme.colorScheme.primary)
     val nodes=screen?.optJSONArray("nodes")
     val focused=nodes?.let { a -> (0 until a.length()).map { a.getJSONObject(it) }.firstOrNull { it.optBoolean("focused") } }
     if(remote.ready && !authorised) {
