@@ -62,7 +62,8 @@ class ObserverService : AccessibilityService() {
         generation++
         if (server?.authorised != true) return
         handler.removeCallbacks(extract)
-        handler.postDelayed(extract, if (server?.active == true) 80 else 350)
+        val focusEvent = event?.eventType == AccessibilityEvent.TYPE_VIEW_FOCUSED || event?.eventType == AccessibilityEvent.TYPE_VIEW_SELECTED
+        handler.postDelayed(extract, if (server?.active != true) 350 else if (focusEvent) 45 else 90)
     }
     private fun walk(node: AccessibilityNodeInfo, path: String, depth: Int, budget: IntArray, visit: (AccessibilityNodeInfo, String, String?) -> Unit) {
         if (depth > 18 || budget[0]++ >= 240) return
@@ -76,11 +77,14 @@ class ObserverService : AccessibilityService() {
     fun observe(force: Boolean) {
         if (server?.authorised != true) return
         val start = SystemClock.elapsedRealtime()
-        val root = rootInActiveWindow
+        val root = rootInActiveWindow ?: windows.firstOrNull { it.isFocused }?.root
+        val inputFocus = root?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+        val accessibilityFocus = root?.findFocus(AccessibilityNodeInfo.FOCUS_ACCESSIBILITY)
         val nodes = JSONArray()
         var focused: String? = null
+        var accessibilityFocusedId: String? = null
         val dm = resources.displayMetrics
-        val state = JSONObject().put("packageName", root?.packageName?.toString()).put("screenWidth",dm.widthPixels).put("screenHeight",dm.heightPixels)
+        val state = JSONObject().put("packageName", root?.packageName?.toString()).put("windowId",root?.windowId ?: -1).put("screenWidth",dm.widthPixels).put("screenHeight",dm.heightPixels)
         val windowInfo = JSONArray()
         windows.take(8).forEach { w -> val b = Rect(); w.getBoundsInScreen(b); windowInfo.put(JSONObject().put("id",w.id).put("type",w.type).put("active",w.isActive).put("focused",w.isFocused).put("bounds",JSONArray(listOf(b.left,b.top,b.right,b.bottom)))) }
         state.put("windows",windowInfo)
@@ -90,19 +94,23 @@ class ObserverService : AccessibilityService() {
                 val sensitive = n.isPassword || n.isEditable
                 val text = if (sensitive) "" else n.text?.toString()?.take(180).orEmpty()
                 if (text.isNotBlank() || !n.contentDescription.isNullOrBlank() || n.isFocusable || n.isClickable || n.isScrollable || n.isEditable) {
-                    if (n.isFocused) focused=id
+                    val inputFocused = n == inputFocus || n.isFocused
+                    val a11yFocused = n == accessibilityFocus || n.isAccessibilityFocused
+                    if (inputFocused) focused=id
+                    if (a11yFocused) accessibilityFocusedId=id
                     nodes.put(JSONObject().put("id",id).put("parentId",parent).put("text",text)
                         .put("description",if (sensitive) "" else n.contentDescription?.toString()?.take(180).orEmpty())
                         .put("resourceId",n.viewIdResourceName).put("className",n.className?.toString())
-                        .put("bounds",JSONArray(listOf(b.left,b.top,b.right,b.bottom))).put("focused",n.isFocused)
-                        .put("accessibilityFocused",n.isAccessibilityFocused).put("selected",n.isSelected).put("clickable",n.isClickable)
+                        .put("bounds",JSONArray(listOf(b.left,b.top,b.right,b.bottom))).put("focused",inputFocused)
+                        .put("accessibilityFocused",a11yFocused).put("selected",n.isSelected).put("focusable",n.isFocusable).put("visible",true).put("clickable",n.isClickable)
                         .put("scrollable",n.isScrollable).put("editable",n.isEditable).put("enabled",n.isEnabled)
                         .put("textLength",if(n.isEditable && !n.isPassword) n.text?.length ?: 0 else -1)
                         .put("collectionItem",n.collectionItemInfo!=null).put("row",n.collectionItemInfo?.rowIndex ?: -1).put("column",n.collectionItemInfo?.columnIndex ?: -1).put("password",n.isPassword).put("actions",JSONArray(n.actionList.map { a -> a.id })))
                 }
             }
         } } finally { it.recycle() } }
-        state.put("focusedNodeId",focused).put("nodes",nodes).put("accessibility",true)
+        inputFocus?.recycle(); accessibilityFocus?.recycle()
+        state.put("focusedNodeId",focused).put("accessibilityFocusedNodeId",accessibilityFocusedId).put("nodes",nodes).put("accessibility",true)
         val next = state.toString()
         if (next != signature) { revision++; signature=next }
         capturedGeneration=generation
