@@ -137,7 +137,7 @@ class TvController(private val context: Context) : TvDiscovery.Listener, RemoteS
         selected = tv; companionPin = companionByHost[tv.host] ?: agent.companion.savedPin(tv.serviceName,tv.host); agent.companion.close()
         retryJob?.cancel(); val old = session; session = null; ready = false; old?.close(); connect(tv)
     }
-    fun reconnect() { selected?.let { tv -> retryJob?.cancel(); connect(tv) } }
+    fun reconnect() { selected?.let { tv -> retryJob?.cancel(); session?.close(); session=null; ready=false; connect(tv) } }
     private fun connectCompanionIfReady() {
         val tv = selected ?: return
         if (ready && companionPin.isNotBlank() && !agent.companion.authorised.value && !agent.companion.connecting)
@@ -154,7 +154,10 @@ class TvController(private val context: Context) : TvDiscovery.Listener, RemoteS
         connectionJob?.cancel()
         connectionJob = scope.launch {
             ready = false; state = "Connecting"; detail = "Opening TV controls at ${tv.host}:6466"
+            // mDNS display names can change, while the paired TV certificate remains stable.
+            // A fallback identity is safe because RemoteSession still pins the TV certificate.
             val fingerprint = preferences.getString(tv.serviceName, null)
+                ?: preferences.getString("primary_fingerprint", null)
             if (fingerprint == null) { beginPairing(tv); return@launch }
             try {
                 val s = RemoteSession(tv.host, fingerprint, this@TvController)
@@ -181,7 +184,9 @@ class TvController(private val context: Context) : TvDiscovery.Listener, RemoteS
     fun submitCode(code: String) { val tv = selected ?: return; scope.launch {
         try {
             val result = withContext(Dispatchers.IO) { pairing.finish(code) }
-            preferences.edit().putString(tv.serviceName, result.serverCertFingerprint).apply()
+            preferences.edit().putString(tv.serviceName, result.serverCertFingerprint)
+                .putString("primary_fingerprint", result.serverCertFingerprint)
+                .putString("last_host", tv.host).apply()
             connect(tv)
         } catch (e: Exception) { state = "Pairing"; detail = e.message ?: "Incorrect code" }
     } }
