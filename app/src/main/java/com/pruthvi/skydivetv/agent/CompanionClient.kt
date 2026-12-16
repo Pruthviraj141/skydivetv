@@ -98,7 +98,9 @@ class CompanionClient(context: Context, private val scope: CoroutineScope) {
                     override fun onClose(code: Int, reason: String, remote: Boolean) {
                         ended.complete(Unit)
                         if (this@CompanionClient.socket !== this) return
-                        authorised.value=false; screen.value=null; status.value="Companion disconnected: $reason"
+                        if (reason.startsWith("Saved phone authorization rejected")) prefs.edit().remove("token_$identity").apply()
+                        authorised.value=false; screen.value=null
+                        status.value=if (reason.startsWith("Saved phone authorization rejected")) "Approval required: select Allow this phone on the TV" else "Companion disconnected: $reason"
                         pending.values.forEach { it.completeExceptionally(IllegalStateException(status.value)) }; pending.clear(); ended.complete(Unit)
                     }
                     override fun onError(error: Exception) { if (this@CompanionClient.socket !== this) { ended.complete(Unit); return }; status.value="Companion error: ${error.message}"; ended.complete(Unit) }
