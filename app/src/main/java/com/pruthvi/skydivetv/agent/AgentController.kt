@@ -213,8 +213,14 @@ class AgentController(val companion: CompanionClient, private val remote: TvCont
             error("TV companion is needed to find and open installed apps. Enable its Accessibility service and connect it first.")
         }
         val apps=companion.request("APPS").getJSONArray("apps")
-        val matches=(0 until apps.length()).map { apps.getJSONObject(it) }.filter { Navigation.appAlias(it.getString("name"))==Navigation.appAlias(name) || it.getString("packageName")==name }.distinctBy { it.getString("packageName") }
-        val app=matches.singleOrNull() ?: error("Installed TV app '$name' absent or ambiguous")
+        val alias=Navigation.appAlias(name)
+        val matches=(0 until apps.length()).map { apps.getJSONObject(it) }.filter {
+            val label=Navigation.appAlias(it.getString("name"))
+            label==alias || it.getString("packageName")==name ||
+                (alias in setOf("youtube","jiohotstar") && it.getString("packageName").contains(alias,true))
+        }.distinctBy { it.getString("packageName") }
+        val app=matches.firstOrNull { Navigation.appAlias(it.getString("name"))==alias }
+            ?: matches.singleOrNull() ?: error("Installed TV app '$name' absent or ambiguous")
         val before=observe(); if(before.optString("packageName")==app.getString("packageName")) return
         guard()
         val result=companion.request("OPEN_APP",JSONObject().put("packageName",app.getString("packageName")))
@@ -228,11 +234,20 @@ class AgentController(val companion: CompanionClient, private val remote: TvCont
         val field=nodes(before).firstOrNull { it.optBoolean("editable") && it.optBoolean("focused") && !it.optBoolean("password") } ?: error("No observable focused editable field; type manually")
         textUsed=true
         val expected: Int
-        if(remote.imeAvailable && field.optInt("textLength",0)==0) { remote.executeAgentText(text); expected=text.length }
-        else {
+        val supportsSetText=field.optJSONArray("actions")?.let { actions ->
+            (0 until actions.length()).any { actions.optInt(it)==android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT }
+        } == true
+        if(supportsSetText) {
             val result=companion.request("TYPE_TEXT",JSONObject().put("revision",before.getLong("revision")).put("nodeId",field.getString("id")).put("text",text))
-            check(result.optString("status")=="accepted") { result.optString("error") }; expected=text.length
+            if(result.optString("status")!="accepted") {
+                check(remote.imeAvailable && field.optInt("textLength",0)==0) { result.optString("error") }
+                remote.executeAgentText(text)
+            }
+        } else {
+            check(remote.imeAvailable && field.optInt("textLength",0)==0) { "This TV text field supports neither accessibility text entry nor remote IME" }
+            remote.executeAgentText(text)
         }
+        expected=text.length
         check(change(before) { s -> nodes(s).any { it.optBoolean("editable") && it.optBoolean("focused") && it.optInt("textLength",-1)==expected } } != null) { "Text sent; resulting field length not verified" }
         note("Verified editable field length changed as expected; contents remain private")
     }
@@ -291,7 +306,7 @@ class AgentController(val companion: CompanionClient, private val remote: TvCont
                     if(goal.intent=="SEARCH") { note("Search results observed"); return }
                     val ranked=cards.sortedByDescending { Navigation.score(label(it),goal.query) }
                     val candidate=ranked.firstOrNull { Navigation.score(label(it),goal.query)>=60 }
-                    if(candidate!=null) { selected=true; select(label(candidate)); return@repeat }
+                    if(candidate!=null) { select(label(candidate)); selected=true; return@repeat }
                     failed="Results visible but no sufficiently relevant title; choose a matching candidate"
                 } else if(editable!=null && !entered) {
                     check(goal.query.isNotBlank()) { "What should I search for?" }
