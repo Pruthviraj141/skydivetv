@@ -267,6 +267,8 @@ private fun RemoteScreen(remote: TvController) {
     var text by remember { mutableStateOf("") }
     var light by remember { mutableStateOf(uiPrefs.getBoolean("light",false)) }
     var diagnostics by remember { mutableStateOf(false) }
+    val scroll = rememberScrollState()
+    val scrollScope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
     val colors = if (light) lightColorScheme(
         primary = Color(0xFF3157B7), onPrimary = Color.White,
@@ -303,7 +305,7 @@ private fun RemoteScreen(remote: TvController) {
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(
             Modifier.fillMaxSize()
-                .verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp),
+                .verticalScroll(scroll).padding(horizontal = 20.dp, vertical = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -311,6 +313,7 @@ private fun RemoteScreen(remote: TvController) {
                     Text(remote.tvIdentity.ifBlank { "SkyDiveTV" }, style = MaterialTheme.typography.titleLarge)
                     Text(if (enabled) "TV connected · Companion ${if (companionReady) "connected" else "setup needed"}" else remote.state, color = MaterialTheme.colorScheme.primary)
                 }
+                TextButton(onClick = { scrollScope.launch { scroll.animateScrollTo(scroll.maxValue) } }) { Text("Agent") }
                 remoteKey("⏻", KeyEvent.KEYCODE_POWER, Modifier.size(52.dp))
             }
             if (!enabled && remote.detail.isNotBlank()) Text(remote.detail, style = MaterialTheme.typography.bodySmall)
