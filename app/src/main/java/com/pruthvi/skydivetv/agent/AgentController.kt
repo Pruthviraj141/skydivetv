@@ -286,6 +286,7 @@ class AgentController(val companion: CompanionClient, private val remote: TvCont
     private suspend fun workflow(goal:AgentGoal) {
         if(goal.app.isNotBlank()) open(goal.app)
         var entered=false; var submitted=false; var selected=false
+        var channelOpened=false; var videosOpened=false; var latestSorted=false
         var failed=""; val strategies=mutableSetOf<String>()
         repeat(12) {
             currentCoroutineContext().ensureActive()
@@ -298,14 +299,25 @@ class AgentController(val companion: CompanionClient, private val remote: TvCont
                     if(all.any { Navigation.normal(label(it)) in listOf("pause","pause video","pause playback","विराम") }) { note("Playback indicated by visible Pause control"); return }
                     uncertain=true; note("Selected content; playback could not be verified"); return
                 }
-                if(submitted && cards.isEmpty()) {
+                if(goal.latest && submitted && !channelOpened) {
+                    val channel=cards.firstOrNull { label(it).contains(goal.query,true) && label(it).contains("channel",true) }
+                    if(channel!=null) { note("Opening verified channel ${goal.query}"); select(label(channel)); channelOpened=true }
+                    else failed="Cannot identify a channel result for ${goal.query}; latest upload cannot be inferred from ordinary search results"
+                } else if(goal.latest && channelOpened && !videosOpened) {
+                    if(Navigation.target(s,"Videos")!=null) { select("Videos"); videosOpened=true }
+                    else failed="Channel videos tab is not observable"
+                } else if(goal.latest && videosOpened && !latestSorted) {
+                    val latest=Navigation.target(s,"Latest")
+                    if(latest!=null) { if(!latest.optBoolean("selected")) select("Latest"); latestSorted=true }
+                    else failed="Latest sorting is not observable; cannot claim the first item is newest"
+                } else if(submitted && cards.isEmpty()) {
                     note("Waiting for search results")
                     if(change(s,5000)!=null) return@repeat
                     failed="Search submitted but results are not observable"
                 } else if(submitted && cards.isNotEmpty()) {
                     if(goal.intent=="SEARCH") { note("Search results observed"); return }
                     val ranked=cards.sortedByDescending { Navigation.score(label(it),goal.query) }
-                    val candidate=ranked.firstOrNull { Navigation.score(label(it),goal.query)>=60 }
+                    val candidate=if(goal.latest && latestSorted) cards.firstOrNull() else ranked.firstOrNull { Navigation.score(label(it),goal.query)>=60 }
                     if(candidate!=null) { select(label(candidate)); selected=true; return@repeat }
                     failed="Results visible but no sufficiently relevant title; choose a matching candidate"
                 } else if(editable!=null && !entered) {

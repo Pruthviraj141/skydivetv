@@ -32,7 +32,7 @@ object Navigation {
     }
     private fun Pair<JSONObject,Int>.optId()=first.optString("id")
     fun content(s:JSONObject):List<JSONObject> {
-        val candidates=actionable(s).filter { it.optBoolean("enabled") && it.optBoolean("clickable") && label(it).length>3 && normal(label(it)) !in setOf("home","search","settings","back","library","you","live","movies","shows") }
+        val candidates=actionable(s).filter { it.optBoolean("enabled") && it.optBoolean("clickable") && label(it).length>3 && normal(label(it)) !in setOf("home","search","settings","back","library","you","live","movies","shows","latest","popular","oldest","videos","shorts","playlists","channels") }
             .distinctBy { it.optString("id") }
         val groups=candidates.filter { it.optBoolean("collectionItem") }
             .groupBy { it.optString("parentId") }

@@ -2,7 +2,7 @@ package com.pruthvi.skydivetv.agent
 
 import java.text.Normalizer
 
-data class AgentGoal(val intent:String,val target:String="",val direction:String="",val count:Int=1,val app:String="",val query:String="",val ordinal:Int=0) {
+data class AgentGoal(val intent:String,val target:String="",val direction:String="",val count:Int=1,val app:String="",val query:String="",val ordinal:Int=0,val latest:Boolean=false) {
     init { require(intent in allowed && direction in setOf("","UP","DOWN","LEFT","RIGHT") && count in 1..9 && ordinal in 0..9 && listOf(target,app,query).all { it.length<=200 }) }
     companion object { val allowed=setOf("OPEN_APP","SEARCH","PLAY_CONTENT","SELECT_ITEM","MOVE_FOCUS","SCROLL","GO_BACK","GO_HOME","TYPE_TEXT","PLAY","PAUSE","PLAY_PAUSE","NEXT_ITEM","PREVIOUS_ITEM","VOLUME_UP","VOLUME_DOWN","MUTE","READ_SCREEN","STOP","CANCEL","CORRECT_TASK","UNKNOWN") }
 }
@@ -19,6 +19,12 @@ object IntentParser {
         if(cleaned!=input.trim()) return parse(cleaned,activeApp)
         val n=norm(input); if(n.isBlank()) return listOf(AgentGoal("UNKNOWN"))
         val c=count(n)
+        Regex("(?i)^(?:(?:open|launch) (youtube|यूट्यूब)[, ]+)?search (?:for )?(.+?) and play (?:his|her|their|the) latest video[.!]?$",RegexOption.IGNORE_CASE).matchEntire(input.trim())?.let {
+            return listOf(AgentGoal("PLAY_CONTENT",app=if(it.groupValues[1].isNotBlank()) "YouTube" else if(activeApp.contains("youtube",true)) "" else "YouTube",query=it.groupValues[2].trim(),latest=true))
+        }
+        Regex("(?i)^play (.+?)(?:'s|s)? latest video(?: on youtube)?[.!]?$",RegexOption.IGNORE_CASE).matchEntire(input.trim())?.let {
+            return listOf(AgentGoal("PLAY_CONTENT",app="YouTube",query=it.groupValues[1].trim(),latest=true))
+        }
         if(n in listOf("up","down","left","right")) return listOf(AgentGoal("MOVE_FOCUS",direction=n.uppercase()))
         if(n in listOf("ok","select focused item","play that","open it")) return listOf(AgentGoal("SELECT_ITEM",target="highlighted item"))
         Regex("(?i)^(?:select|play|open) (?:the )?(first|second|third|1|2|3) (?:video|item|one|(?:search )?result)$").matchEntire(n)?.let {
