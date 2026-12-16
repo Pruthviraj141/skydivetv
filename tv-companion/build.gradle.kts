@@ -2,7 +2,7 @@ plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }
 android {
     namespace = "com.pruthvi.skydivetv.companion"
     compileSdk = 35
-    defaultConfig { applicationId = "com.pruthvi.skydivetv.companion"; minSdk = 26; targetSdk = 35; versionCode = 4; versionName = "0.5" }
+    defaultConfig { applicationId = "com.pruthvi.skydivetv.companion"; minSdk = 26; targetSdk = 35; versionCode = 5; versionName = "0.7" }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     signingConfigs { getByName("debug") {
         enableV1Signing = true; enableV2Signing = true

@@ -21,6 +21,9 @@ class SetupActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var allow: Button
     private lateinit var accessibility: Button
+    private lateinit var start: Button
+    private lateinit var disconnect: Button
+    private lateinit var forget: Button
     private var wasPending = false
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
     private fun background(focused: Boolean) = GradientDrawable().apply {
@@ -55,6 +58,9 @@ class SetupActivity : Activity() {
             else -> "Accessibility is on. Open SkyDiveTV on your phone to connect."
         } + "\n\nConnection: ${server?.status ?: "waiting"}"
         allow.visibility = if (pending) View.VISIBLE else View.GONE
+        start.visibility = if (enabled && server == null) View.VISIBLE else View.GONE
+        disconnect.visibility = if (server != null) View.VISIBLE else View.GONE
+        forget.visibility = if (server != null) View.VISIBLE else View.GONE
         if (pending && !wasPending) allow.requestFocus()
         wasPending = pending
         handler.postDelayed(this, 700)
@@ -86,9 +92,11 @@ class SetupActivity : Activity() {
             if (ObserverService.instance?.server?.approvePending() != true)
                 status.text = "Approval request expired. Reopen SkyDiveTV on the phone and retry."
         }.apply { visibility = View.GONE }
-        val disconnect = button("Stop companion connection") { ObserverService.instance?.stopEndpoint() }
-        val forget = button("Forget authorised phone") { ObserverService.instance?.forgetPhone() }
-        listOf(accessibility, allow, disconnect, forget).forEach { button ->
+        start = button("Start companion connection") { ObserverService.instance?.startEndpoint() }
+            .apply { visibility = View.GONE }
+        disconnect = button("Stop companion connection") { ObserverService.instance?.stopEndpoint() }
+        forget = button("Forget authorised phone") { ObserverService.instance?.forgetPhone() }
+        listOf(accessibility, allow, start, disconnect, forget).forEach { button ->
             layout.addView(button, LinearLayout.LayoutParams(dp(480), dp(68)).apply { bottomMargin = dp(12) })
         }
         setContentView(ScrollView(this).apply { addView(layout) })
