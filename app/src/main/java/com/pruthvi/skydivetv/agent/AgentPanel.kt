@@ -41,8 +41,6 @@ fun AgentPanel(remote: TvController) {
     val voiceState by voice.state.collectAsState()
     val partial by voice.transcript.collectAsState()
     val voiceError by voice.error.collectAsState()
-    var code by remember { mutableStateOf("") }
-    var fingerprintConfirmed by remember(remote.tvIdentity,remote.companionPin) { mutableStateOf(false) }
     var command by remember { mutableStateOf("") }
     var settings by remember { mutableStateOf(false) }
     var keyEntry by remember { mutableStateOf("") }
@@ -69,17 +67,11 @@ fun AgentPanel(remote: TvController) {
         Text(when {
             remote.companionPin.isBlank() -> "Companion not found on this TV. Open it on the TV, enable Accessibility, and check Wi-Fi."
             agent.companion.connecting -> "Connecting to the TV companion…"
-            saved && status.contains("Authorization rejected",true) -> "On the TV, tap Forget authorised phone and Start / new authorization code, then approve below."
+            saved && status.contains("rejected",true) -> "Saved approval expired. Select Allow this phone in the TV companion."
             saved -> "Saved companion connection unavailable. Check TV Accessibility and Wi-Fi, then retry."
-            else -> "Open Companion on the TV and enter its six-digit approval code once."
+            else -> "Open SkyDiveTV Companion on the TV and select Allow this phone once."
         })
-        if(remote.companionPin.isNotBlank() && !agent.companion.connecting && (!saved || status.contains("Authorization rejected",true))) {
-            Text("Check that the TV shows fingerprint ending ${remote.companionPin.takeLast(12)} before approving.")
-            Row { Checkbox(fingerprintConfirmed,{fingerprintConfirmed=it}); Text("Fingerprint matches TV") }
-            OutlinedTextField(code,{code=it.filter(Char::isDigit).take(6)},label={Text("Companion approval code")},singleLine=true)
-            Button(onClick={remote.authoriseCompanion(code);code=""},enabled=code.length==6 && fingerprintConfirmed) { Text("Connect agent") }
-        }
-        if(saved && !agent.companion.connecting) TextButton(onClick={remote.reconnectCompanion()}) { Text("Retry companion") }
+        if(remote.companionPin.isNotBlank() && !agent.companion.connecting) TextButton(onClick={remote.reconnectCompanion()}) { Text("Retry companion") }
     }
     TextButton(onClick={settings=!settings}) { Text("Voice and Groq settings") }
     if(settings) {

@@ -48,20 +48,20 @@ class CompanionClient(context: Context, private val scope: CoroutineScope) {
         val cipher=Cipher.getInstance("AES/GCM/NoPadding"); cipher.init(Cipher.DECRYPT_MODE,key(),GCMParameterSpec(128,data.copyOfRange(0,12)))
         String(cipher.doFinal(data.copyOfRange(12,data.size)))
     }.getOrDefault("")
-    fun connect(host: String, fingerprint: String, code: String, identity: String) {
+    fun connect(host: String, fingerprint: String, identity: String) {
         close()
         val pin=fingerprint.replace(":","").replace(" ","").uppercase()
         if (!pin.matches(Regex("[0-9A-F]{64}"))) { status.value="Enter the full SHA-256 fingerprint shown on TV"; return }
         if (prefs.getString("pin_$identity","") != pin) {
             if (prefs.getString("pin","") == pin && prefs.contains("token"))
                 prefs.edit().putString("token_$identity",prefs.getString("token","")).apply()
+            else if (prefs.getString("pin_$identity","").isBlank()) {
+                val old = prefs.all.entries.firstOrNull { it.key.startsWith("pin_") && it.value == pin }
+                old?.let { prefs.getString("token_${it.key.removePrefix("pin_")}",null) }?.let { prefs.edit().putString("token_$identity",it).apply() }
+            }
             else prefs.edit().remove("token_$identity").apply()
         }
         prefs.edit().putString("pin_$identity",pin).apply()
-        if (token(identity).isBlank() && code.isBlank()) {
-            status.value="Companion found on this TV. Open Companion on the TV and enter its six-digit approval code."
-            return
-        }
         connection=scope.launch(Dispatchers.IO) {
             var delayMs=1000L
             while(isActive) {
@@ -80,7 +80,7 @@ class CompanionClient(context: Context, private val scope: CoroutineScope) {
                 val client=object : WebSocketClient(URI("wss://$host:6470")) {
                     // The explicitly approved certificate pin replaces DNS hostname authentication for local IPs.
                     override fun onSetSSLParameters(parameters: javax.net.ssl.SSLParameters) { parameters.endpointIdentificationAlgorithm="" }
-                    override fun onOpen(handshake: ServerHandshake) { send(JSONObject().put("type","auth").put("token",token(identity)).put("code",code).toString()) }
+                    override fun onOpen(handshake: ServerHandshake) { send(JSONObject().put("type","auth").put("token",token(identity)).toString()) }
                     override fun onMessage(text: String) {
                         if (this@CompanionClient.socket !== this) return
                         if (text.length>2500000) { close(); return }
@@ -88,6 +88,7 @@ class CompanionClient(context: Context, private val scope: CoroutineScope) {
                             val m=JSONObject(text)
                             when(m.optString("type")) {
                                 "authorised" -> { saveToken(m.getString("token"),identity); authorised.value=true; status.value="Companion authorised · accessibility enabled" }
+                                "approval_pending" -> status.value="Open SkyDiveTV Companion on the TV and select Allow this phone"
                                 "screen" -> { ScreenState.parse(m); screen.value=m; receivedAt=android.os.SystemClock.elapsedRealtime() }
                                 "error" -> status.value=m.optString("error")
                             }
@@ -103,7 +104,7 @@ class CompanionClient(context: Context, private val scope: CoroutineScope) {
                     override fun onError(error: Exception) { if (this@CompanionClient.socket !== this) { ended.complete(Unit); return }; status.value="Companion error: ${error.message}"; ended.complete(Unit) }
                 }
                 socket=client; client.setSocketFactory(tls.socketFactory); client.connectionLostTimeout=20
-                try { client.connect(); withTimeout(25000) { while(!authorised.value && !ended.isCompleted) delay(50) }; ended.await() }
+                try { client.connect(); withTimeout(180000) { while(!authorised.value && !ended.isCompleted) delay(50) }; ended.await() }
                 catch(e: CancellationException) { client.close(); throw e }
                 catch(e: Exception) { status.value="Companion connection failed: ${e.message}" }
                 finally { client.close(); if(socket === client) authorised.value=false }

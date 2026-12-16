@@ -141,13 +141,7 @@ class TvController(private val context: Context) : TvDiscovery.Listener, RemoteS
     private fun connectCompanionIfReady() {
         val tv = selected ?: return
         if (ready && companionPin.isNotBlank() && !agent.companion.authorised.value && !agent.companion.connecting)
-            agent.companion.connect(tv.host, companionPin, "", tv.serviceName)
-    }
-    fun authoriseCompanion(code: String) {
-        val tv = selected ?: return
-        val pin = companionPin.ifBlank { agent.companion.savedPin(tv.serviceName,tv.host) }
-        if (pin.isBlank()) { agent.companion.status.value = "Companion not found on this TV. Check Accessibility and Wi-Fi."; return }
-        agent.companion.connect(tv.host, pin, code, tv.serviceName)
+            agent.companion.connect(tv.host, companionPin, tv.serviceName)
     }
     fun reconnectCompanion() { connectCompanionIfReady() }
     private fun connect(tv: TvDiscovery.FoundTv) {
