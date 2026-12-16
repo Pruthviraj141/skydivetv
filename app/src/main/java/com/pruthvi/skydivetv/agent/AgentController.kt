@@ -88,9 +88,12 @@ class AgentController(val companion: CompanionClient, private val remote: TvCont
                 directKey(when(goal.direction) { "UP"->19; "DOWN"->20; "LEFT"->21; "RIGHT"->22; else->error("Unsupported direction") },goal.direction)
             }
             "OPEN_APP" -> open(goal.app)
-            "SELECT_ITEM" -> if(goal.ordinal>0) ordinal(goal.ordinal) else if(goal.target in listOf("that","it","highlighted item")) {
-                if(companion.authorised.value) key("OK") else directKey(23,"OK")
-            } else resolveSelection(goal)
+            "SELECT_ITEM" -> {
+                if(goal.ordinal>0) ordinal(goal.ordinal) else if(goal.target in listOf("that","it","highlighted item")) {
+                    if(companion.authorised.value) key("OK") else directKey(23,"OK")
+                } else resolveSelection(goal)
+                uncertain=true // A click alone cannot prove the requested content opened.
+            }
             "TYPE_TEXT" -> type(goal.target)
             "READ_SCREEN" -> read()
             "SEARCH","PLAY_CONTENT" -> workflow(goal)
@@ -177,10 +180,9 @@ class AgentController(val companion: CompanionClient, private val remote: TvCont
             requireSafeScreen(s)
             note("Found ${label(target)}")
             if (target.optBoolean("clickable") && node("CLICK_NODE",target,s)) {
-                check(change(s) { next -> next.optString("packageName")!=s.optString("packageName") ||
-                    nodes(next).none { label(it).equals(label(target),true) } ||
-                    nodes(next).any { it.optBoolean("focused") && !label(it).equals(label(target),true) }
-                }!=null) { "Click accepted, expected transition unconfirmed" }; note("Click produced an observed transition"); return
+                check(change(s)!=null) { "Click accepted, but no screen change was observed" }
+                note("Click changed the screen; checking the next goal step")
+                return
             }
             if (node("FOCUS_NODE",target,s)) {
                 val next=change(s) { nodes(it).any { n -> n.optBoolean("focused") && n.optString("id")==target.optString("id") } }
