@@ -78,6 +78,8 @@ class TvController(private val context: Context) : TvDiscovery.Listener, RemoteS
         private set
     var ready by mutableStateOf(false)
         private set
+    var pairingChanged by mutableStateOf(false)
+        private set
     var companionPin by mutableStateOf("")
         private set
     val tvIdentity get() = selected?.serviceName.orEmpty()
@@ -138,6 +140,7 @@ class TvController(private val context: Context) : TvDiscovery.Listener, RemoteS
         retryJob?.cancel(); val old = session; session = null; ready = false; old?.close(); connect(tv)
     }
     fun reconnect() { selected?.let { tv -> retryJob?.cancel(); session?.close(); session=null; ready=false; connect(tv) } }
+    fun pairAgain() { selected?.let { tv -> retryJob?.cancel(); connectionJob?.cancel(); session?.close(); session=null; ready=false; pairingChanged=false; scope.launch { beginPairing(tv) } } }
     private fun connectCompanionIfReady() {
         val tv = selected ?: return
         if (ready && companionPin.isNotBlank() && !agent.companion.authorised.value && !agent.companion.connecting)
@@ -147,12 +150,17 @@ class TvController(private val context: Context) : TvDiscovery.Listener, RemoteS
     private fun connect(tv: TvDiscovery.FoundTv) {
         connectionJob?.cancel()
         connectionJob = scope.launch {
-            ready = false; state = "Connecting"; detail = "Opening TV controls at ${tv.host}:6466"
+            ready = false; pairingChanged=false; state = "Connecting"; detail = "Opening TV controls at ${tv.host}:6466"
             // mDNS display names can change, while the paired TV certificate remains stable.
             // A fallback identity is safe because RemoteSession still pins the TV certificate.
             val fingerprint = preferences.getString(tv.serviceName, null)
                 ?: preferences.getString("primary_fingerprint", null)
             if (fingerprint == null) { beginPairing(tv); return@launch }
+            if (!withContext(Dispatchers.IO) { CertManager.hasIdentity() }) {
+                detail = "This phone's pairing identity is missing; pair with the TV once more"
+                beginPairing(tv)
+                return@launch
+            }
             try {
                 val s = RemoteSession(tv.host, fingerprint, this@TvController)
                 session = s
@@ -162,6 +170,10 @@ class TvController(private val context: Context) : TvDiscovery.Listener, RemoteS
             } catch (e: Exception) {
                 session = null
                 if (e is RemoteSession.RemoteException && e.code == "PAIRING_REQUIRED") beginPairing(tv)
+                else if (e is RemoteSession.RemoteException && e.code == "TV_CHANGED") {
+                    pairingChanged=true; state="Authorization changed"
+                    detail="TV certificate changed. Confirm this is your TV, then select Pair again."
+                }
                 else { state = "Unavailable"; detail = "TV controls failed: ${e.message ?: "Connection error"}"; scheduleRetry(tv) }
             }
         }
@@ -300,6 +312,7 @@ private fun RemoteScreen(remote: TvController) {
             }
             if (!enabled || remote.detail.isNotBlank()) Text(remote.detail, style = MaterialTheme.typography.bodySmall)
             if (remote.state == "Unavailable") Button(onClick = { remote.reconnect() }) { Text("Reconnect TV") }
+            if (remote.pairingChanged) Button(onClick = { remote.pairAgain() }) { Text("Pair again with this TV") }
             if (remote.devices.size > 1) remote.devices.values.forEach { tv ->
                 TextButton(onClick = { remote.select(tv) }) { Text(tv.serviceName) }
             }

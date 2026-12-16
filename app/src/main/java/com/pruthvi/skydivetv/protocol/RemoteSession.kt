@@ -338,7 +338,11 @@ class RemoteSession(
           "Couldn't reach the TV at $host. Check it's on and on the same Wi-Fi.",
           e,
         )
-      is SSLException -> RemoteException("CONNECT_FAILED", "TLS handshake failed; retrying with saved pairing", e)
+      is SSLException -> if (generateSequence<Throwable>(e) { it.cause }.any {
+          val message = it.message.orEmpty().lowercase()
+          "certificate_unknown" in message || "alert 46" in message
+        }) RemoteException("PAIRING_REQUIRED", "The TV explicitly rejected this phone's certificate", e)
+        else RemoteException("CONNECT_FAILED", "TLS handshake failed; retrying with saved pairing", e)
       else -> RemoteException("CONNECT_FAILED", e.message ?: "Couldn't connect to the TV", e)
     }
 
