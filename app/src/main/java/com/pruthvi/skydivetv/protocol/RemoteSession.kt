@@ -216,12 +216,9 @@ class RemoteSession(
             is SocketTimeoutException ->
               RemoteException("CONNECTION_LOST", "The TV stopped responding", e)
             is SSLException ->
-              // The TV ends TLS right away when it doesn't recognise our certificate.
-              if (!ready.isCompleted) pairingRequired(e)
-              else RemoteException("CONNECTION_LOST", "Lost the connection to the TV", e)
+              RemoteException("CONNECTION_LOST", "TLS connection ended; retrying with saved pairing", e)
             is EOFException, is SocketException ->
-              if (!ready.isCompleted) pairingRequired(e)
-              else RemoteException("CONNECTION_LOST", "The TV closed the connection", e)
+              RemoteException("CONNECTION_LOST", "The TV closed the connection; retrying with saved pairing", e)
             is RemoteException -> e
             else -> RemoteException("PROTOCOL_ERROR", e.message ?: e.javaClass.simpleName, e)
           }
@@ -333,13 +330,6 @@ class RemoteSession(
     listener.onClosed(this, error)
   }
 
-  private fun pairingRequired(e: Exception) =
-    RemoteException(
-      "PAIRING_REQUIRED",
-      "The TV didn't accept this phone. Pair with the TV again.",
-      e,
-    )
-
   private fun connectError(e: Exception): RemoteException =
     when (e) {
       is SocketTimeoutException, is ConnectException, is NoRouteToHostException ->
@@ -348,7 +338,7 @@ class RemoteSession(
           "Couldn't reach the TV at $host. Check it's on and on the same Wi-Fi.",
           e,
         )
-      is SSLException -> pairingRequired(e)
+      is SSLException -> RemoteException("CONNECT_FAILED", "TLS handshake failed; retrying with saved pairing", e)
       else -> RemoteException("CONNECT_FAILED", e.message ?: "Couldn't connect to the TV", e)
     }
 
