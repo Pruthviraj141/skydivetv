@@ -21,7 +21,7 @@ class VoiceController(private val context:Context, private val submit:(String)->
     val sessionId get()=generation
     private val handler=android.os.Handler(android.os.Looper.getMainLooper())
     fun fail(message:String) { cancel(); state.value="FAILED"; error.value=message }
-    private fun bound(id:Int) { handler.postDelayed({ if(id==generation && state.value in listOf("LISTENING","TRANSCRIBING")) { cancel(); error.value="20-second speech limit reached; retry a shorter instruction" } },20000) }
+    private fun bound(id:Int) { handler.postDelayed({ if(id==generation && state.value in listOf("LISTENING","TRANSCRIBING")) { fail("20-second speech limit reached; retry a shorter instruction") } },20000) }
     fun start(language:String="Automatic", preferOnDevice:Boolean=true) {
         cancel(); val id=++generation; transcript.value=""; error.value=""
         if(!SpeechRecognizer.isRecognitionAvailable(context)) { state.value="FAILED"; error.value="No Android speech recognition service installed"; return }
